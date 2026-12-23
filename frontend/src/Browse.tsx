@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 export type BrowseItem = { item_id: string; name: string; url: string; seller: string; image_url?: string | null; indicative_price_paise?: number | null }
 type CategoryData = { category: string; items: BrowseItem[]; fetched_at: string | null }
@@ -155,7 +155,8 @@ export function CategoryPage({ api, category, onChoose }: { api: string; categor
   }, [api, category, attempt])
 
   const own = useMemo(() => (data?.items ?? []).map(item => ({ ...item, from: category })), [data, category])
-  useEffect(() => { setSections(own.length ? [{ title: null, cards: shuffled(own) }] : []); setShown(BATCH) }, [own])
+  // Before painting, so the page never shows its heading without its products.
+  useLayoutEffect(() => { setSections(own.length ? [{ title: null, cards: shuffled(own) }] : []); setShown(BATCH) }, [own])
 
   const fits = useCallback((card: Card) => !walletOnly || (priceOf(card) !== null && priceOf(card)! <= WALLET_PAISE), [walletOnly])
   const visible = useMemo(() => sections.map(section => {
