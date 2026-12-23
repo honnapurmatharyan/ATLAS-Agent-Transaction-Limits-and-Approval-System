@@ -19,7 +19,8 @@ CATEGORY_TERMS: dict[str, tuple[str, ...]] = {
     "headphones": ("headphone", "headset", "earphone", "earbud", "buds", "airpods"),
     "shoes": ("shoe", "sneaker", "trainer", "footwear", "kick", "slide", "cleat"),
     "watch": ("watch", "fitness tracker", "smartwatch"),
-    "phone": ("phone", "smartphone", "mobile phone", "iphone"),
+    # Phone-only product lines: store titles such as "Samsung Galaxy M35 5G (128 GB)" never say "phone".
+    "phone": ("phone", "smartphone", "mobile phone", "iphone", "narzo", "redmi note", "galaxy m", "moto g"),
     "laptop": ("laptop", "notebook", "macbook", "chromebook", "thinkpad", "ideapad", "zenbook"),
     "tablet": ("tablet", "ipad", "galaxy tab"),
     # Everyday computer peripherals and accessories.

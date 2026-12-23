@@ -171,6 +171,11 @@ def initialize_database() -> None:
                 inspection_json TEXT,
                 inspected_at TEXT
             );
+            CREATE TABLE IF NOT EXISTS browse_cache (
+                category TEXT PRIMARY KEY,
+                items_json TEXT NOT NULL,
+                fetched_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS wallet_accounts (
                 account_id TEXT PRIMARY KEY,
                 owner_name TEXT NOT NULL,

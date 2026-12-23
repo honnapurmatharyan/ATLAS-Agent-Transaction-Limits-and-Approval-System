@@ -42,6 +42,10 @@ npm run dev
 
 Frontend: http://localhost:5173
 
+## Browse by category
+
+The home page has 12 categories (phones, laptops, headphones, watches, shoes, backpacks, tablets, speakers, power banks, mice, keyboards, monitors). Opening one shows real products from trusted Indian stores with photo, price and a link to the store, without typing a search. Products are saved locally, so pages open instantly and do not use up the search limit; they refresh in the background when they are more than 3 days old. **Choose** takes a product to the normal review flow, where you confirm its current price and options first. A new copy of ATLAS needs `TAVILY_API_KEY` to load categories the first time.
+
 ## Add to cart on a real store (browser extension)
 
 With the ATLAS Cart Capture extension installed, clicking **Add to cart** on a trusted India store (or another shop you turn on in the extension popup) opens a small ATLAS panel instead of the store's cart. It shows the product, the price read from the page and the options you picked; after you confirm, the item appears in ATLAS for review and the normal mandate flow takes over. Only the ATLAS extension can add captured items, and look-alike or unsafe sites are refused, using the same seller checks as search. No real order is placed.

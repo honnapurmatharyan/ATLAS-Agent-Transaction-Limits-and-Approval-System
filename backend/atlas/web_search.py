@@ -16,11 +16,12 @@ from .seller_trust import TRUSTED_SELLERS
 SEARCH_TIMEOUT_SECONDS = 10
 
 
-def search_products(query: str, budget_rupees: int) -> list[dict]:
+def search_products(query: str, budget_rupees: int, trusted_only: bool = False) -> list[dict]:
+    """Search shops. trusted_only (category browsing) returns only trusted stores, with page images and text."""
     api_key = os.getenv("TAVILY_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("Live product search is not configured. Add TAVILY_API_KEY to backend/.env.")
-    payload = json.dumps({
+    options = {
         "api_key": api_key,
         # Wording measured on real searches: "model price India buy" returns more single-product pages than
         # "price under INR N", which mostly returns "best X under N" articles. The budget is applied by ATLAS.
@@ -31,7 +32,11 @@ def search_products(query: str, budget_rupees: int) -> list[dict]:
         # "prefer" ranks trusted stores higher but still returns the rest of the web.
         "include_domains": list(TRUSTED_SELLERS),
         "include_domains_mode": "prefer",
-    }).encode()
+    }
+    if trusted_only:
+        del options["include_domains_mode"]  # the default is to return only the listed domains
+        options.update(include_images=True, include_raw_content=True, max_results=20)
+    payload = json.dumps(options).encode()
     request = Request("https://api.tavily.com/search", data=payload, headers={
         "Content-Type": "application/json",
         "User-Agent": "ATLAS-Student-Prototype/0.1",
@@ -63,5 +68,7 @@ def search_products(query: str, budget_rupees: int) -> list[dict]:
             "url": url[:2000],
             "snippet": str(item.get("content", ""))[:1200],
             "score": item.get("score"),
+            **({"images": item.get("images"), "page_text": str(item.get("raw_content") or "")[:20_000]}
+               if trusted_only else {}),
         })
     return results

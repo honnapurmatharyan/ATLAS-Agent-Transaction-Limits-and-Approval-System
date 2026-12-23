@@ -154,6 +154,32 @@ class AgentSearchResult(BaseModel):
     candidates: list[ProductSearchResult]
 
 
+class BrowseItem(BaseModel):
+    """A saved product shown while browsing. Not a candidate: it cannot be proposed until chosen."""
+    item_id: str
+    name: str
+    url: str
+    seller: str
+    image_url: str | None = None
+    indicative_price_paise: int | None = Field(default=None, gt=0)
+
+
+class BrowseCategory(BaseModel):
+    category: str
+    items: list[BrowseItem]
+    fetched_at: datetime | None = None
+
+
+class BrowseCover(BaseModel):
+    category: str
+    item_count: int
+    image_url: str | None = None
+
+
+class BrowseChoice(ProductSearchResult):
+    capture_source: Literal["browse"] = "browse"
+
+
 class AgentRerankRequest(ProductSearchRequest):
     """Ask the AI to pick from candidates a previous search stored (it runs no new search)."""
     candidate_ids: list[str] = Field(min_length=1, max_length=30)
@@ -258,7 +284,7 @@ class Product(BaseModel):
     inspection_url: str | None = None
     selected_options: str | None = Field(default=None, max_length=160)
     simulation_only: bool = False
-    capture_source: Literal["extension"] | None = None
+    capture_source: Literal["extension", "browse"] | None = None
     page_price_paise: int | None = None
     seller_trust: Literal["trusted", "unknown", "blocked"] | None = None
 

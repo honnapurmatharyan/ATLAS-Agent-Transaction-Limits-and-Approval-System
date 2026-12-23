@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { type BrowseItem, CategoryBar, CategoryGrid, CategoryPage, useBrowseCategory } from './Browse'
 import AtlasPay, { type AtlasPayView, type MandateDraft } from './AtlasPay'
 
 type Product = { product_id: string; name: string; category: string; description: string; seller: string; price_paise: number; tags: string[]; source_candidate_id?: string | null; source_url?: string | null; source_domain?: string | null; allowlisted_site?: string | null; candidate_created_at?: string | null; selected_options?: string | null; simulation_only?: boolean }
@@ -8,7 +9,7 @@ type Mandate = { mandate_id: string; max_total_paise: number; max_per_transactio
 type Result = { status: string; message: string; simulated_transaction_id?: string }
 type WalletAccount = { account_id: string; owner_name: string; balance_paise: number; reserved_paise: number; available_paise: number; account_type: string }
 type LedgerEntry = { entry_id: string; reference_id: string; account_id: string; owner_name: string; entry_type: string; amount_paise: number; balance_delta_paise: number; reserved_delta_paise: number; created_at: string }
-type SearchCandidate = { capture_source?: 'extension'; page_price_paise?: number | null; page_price_origin?: string | null; page_options?: string | null; captured_at?: string; candidate_id: string; title: string; url: string; snippet: string; score?: number | null; rank_score: number; category_match: boolean; matched_features: string[]; missing_features: string[]; ranking_reasons: string[]; price_status: 'unverified'; indicative_price_paise?: number | null; allowlisted_site: string; agent_reason?: string; seller_trust?: 'trusted' | 'unknown'; seller_trust_reason?: string }
+type SearchCandidate = { capture_source?: 'extension' | 'browse'; page_price_paise?: number | null; page_price_origin?: string | null; page_options?: string | null; captured_at?: string; candidate_id: string; title: string; url: string; snippet: string; score?: number | null; rank_score: number; category_match: boolean; matched_features: string[]; missing_features: string[]; ranking_reasons: string[]; price_status: 'unverified'; indicative_price_paise?: number | null; allowlisted_site: string; agent_reason?: string; seller_trust?: 'trusted' | 'unknown'; seller_trust_reason?: string }
 type AgentRun = { mode: 'llm' | 'fallback' | 'keyword'; fallback_reason?: string | null; queries: string[]; summary: string; picks: SearchCandidate[]; candidates: SearchCandidate[] }
 type IntentSuggestion = { mode: 'llm' | 'fallback'; fallback_reason?: string | null; category: string; required_features: string[]; max_price_rupees?: number | null; brand?: string | null; search_text?: string; summary: string }
 type ImageAnalysis = { category: string; color: string; style: string; features: string[]; visual_summary: string; confidence: 'low' | 'medium' | 'high' }
@@ -74,6 +75,16 @@ export default function App() {
   const [aiStatus, setAiStatus] = useState<'idle' | 'working' | 'done' | 'unavailable'>('idle')
   const [aiNote, setAiNote] = useState('')
   const latestSearch = useRef(0)
+  const browsing = useBrowseCategory()
+  const showChosen = useRef(false)
+
+  // A new page starts at the top, except when a browsed product was chosen or search was asked for.
+  useEffect(() => {
+    if (browsing) { window.scrollTo(0, 0); return }
+    if (showChosen.current) { showChosen.current = false; document.getElementById('chosen-listing')?.scrollIntoView({ block: 'center' }) }
+    else if (window.location.hash === '#/search') document.getElementById('request')?.focus()
+    else if (window.location.hash === '#/') window.scrollTo(0, 0)
+  }, [browsing])
 
   async function refreshWallet() {
     try {
@@ -119,6 +130,25 @@ export default function App() {
   function dismissCapture(candidate: SearchCandidate | null | undefined) {
     if (candidate?.capture_source !== 'extension') return
     fetch(`${API}/cart/captures/${candidate.candidate_id}/dismiss`, { method: 'POST' }).catch(() => undefined)
+  }
+
+  // A browsed product becomes the selected listing. The user still checks its price and options at the store.
+  async function chooseBrowsed(from: string, item: BrowseItem): Promise<string | null> {
+    try {
+      const response = await fetch(`${API}/browse/${encodeURIComponent(from)}/${item.item_id}/choose`, { method: 'POST' })
+      const data = await response.json()
+      if (!response.ok) return data.detail ?? 'This product could not be chosen.'
+      latestSearch.current++ // an AI reply for an earlier search no longer applies
+      setCandidates([]); setAgentRun(null); setAiStatus('idle')
+      setImage(null); setImageAnalysis(null); setAnalysisApplied(false); setAnalysisConsent(false)
+      setRequest(item.name); setCategory(from); setRequiredFeatures(''); setBudget(String(NO_BUDGET_RUPEES))
+      setUnderstood(null); setShowDetails(false); setDetailsEdited(false)
+      setSelectedCandidate(data); setCartItem(null); setProposal(null); setResult(null)
+      setRetailerPrice(''); setSelectedOptions(''); setPriceChecked(false); setError('')
+      showChosen.current = true
+      window.location.hash = '#/'
+      return null
+    } catch { return 'ATLAS is not running. Start it, then try again.' }
   }
 
   async function saveLocalProfile(event: FormEvent) {
@@ -343,8 +373,11 @@ export default function App() {
   }
 
   return <main className="shell">
-    <header><div className="brand"><span className="mark">A</span><div><strong>ATLAS</strong><small>TRANSACTION ASSURANCE</small></div></div><div className="header-actions"><button className="pay-open" type="button" onClick={() => setPayView({ kind: 'wallet' })}>◆ ATLAS Pay</button><span className="mode"><i /> LOCAL SIMULATION</span></div></header>
+    <header><a className="brand" href="#/"><span className="mark">A</span><div><strong>ATLAS</strong><small>TRANSACTION ASSURANCE</small></div></a><div className="header-actions"><button className="pay-open" type="button" onClick={() => setPayView({ kind: 'wallet' })}>◆ ATLAS Pay</button><span className="mode"><i /> LOCAL SIMULATION</span></div></header>
+    <CategoryBar active={browsing} />
+    {browsing ? <CategoryPage key={browsing} api={API} category={browsing} onChoose={chooseBrowsed} /> : <>
     <section className="hero"><p className="eyebrow">SECURE AGENT COMMERCE · PROTOTYPE 0.3</p><h1>Give an agent a limit.<br/><em>Keep control of every payment.</em></h1><p className="sub">Set a mandate, describe what you need, then review the purchase proposal before any simulated payment.</p></section>
+    <CategoryGrid api={API} />
     {wallet.find(a => a.account_type === 'customer') && <section className="wallet-strip"><div><span className="wallet-label">ATLAS SIMULATED UPI WALLET</span><b>{inr(wallet.find(a => a.account_type === 'customer')!.balance_paise)}</b><small>demo balance</small></div><div><span className="wallet-label">AVAILABLE</span><b>{inr(wallet.find(a => a.account_type === 'customer')!.available_paise)}</b><small>spendable fake money</small></div><div><span className="wallet-label">RESERVED</span><b>{inr(wallet.find(a => a.account_type === 'customer')!.reserved_paise)}</b><small>held by active mandates</small></div></section>}
     <section className="profile-panel"><div className="panel-head"><span className="step">LOCAL</span><div><h2>Optional ATLAS profile</h2><p>Saved separately from the payment database and encrypted for this Windows user.</p></div></div><p className="profile-boundary">These details stay in ATLAS. They are not automatically entered or sent to retailers. Sign in or create retailer accounts directly on the retailer’s own page; ATLAS never handles passwords, OTPs, Google tokens, or browser cookies.</p><form onSubmit={saveLocalProfile} className="profile-form"><label>NAME<input className="text-input" autoComplete="name" value={profile.full_name} onChange={e => setProfile({ ...profile, full_name: e.target.value })} maxLength={120}/></label><label>EMAIL<input className="text-input" type="email" autoComplete="email" value={profile.email} onChange={e => setProfile({ ...profile, email: e.target.value })} maxLength={254}/></label><label>PHONE<input className="text-input" type="tel" autoComplete="tel" value={profile.phone} onChange={e => setProfile({ ...profile, phone: e.target.value })} maxLength={40}/></label><label className="confirm-price"><input type="checkbox" checked={profileConsent} onChange={e => setProfileConsent(e.target.checked)} /> I consent to encrypt and save these details in the separate local ATLAS profile database.</label><div className="profile-actions"><button className="secondary" type="submit" disabled={!profileConsent}>Save profile</button>{profileSaved && <button className="text-button" type="button" onClick={deleteLocalProfile}>Delete profile</button>}<small>{profileMessage || (profileSaved ? 'Profile saved on this computer.' : 'No profile details are saved yet.')}</small></div></form></section>
     <div className="grid">
@@ -368,9 +401,10 @@ export default function App() {
           <button className="primary live-search" type="submit" disabled={busy}>{busy ? 'Agent is searching…' : 'Search shops for this item'} <span>✦</span></button><p className="hint">Next: pick a result below, then review the simulated purchase in step 03.</p>
           {agentRun && <div className="vision-result agent-box"><b>{agentRun.mode === 'llm' ? 'ATLAS AI picks' : 'Keyword ranking'} · {agentRun.picks.length} recommended</b><p>{agentRun.summary}</p>{aiStatus === 'working' && <small className="hint">✦ The AI is checking these results and may reorder them in a few seconds. You can already pick one.</small>}{aiStatus === 'unavailable' && <small className="hint">{aiNote || 'The AI was not available right now, so these results use keyword ranking.'}</small>}{agentRun.fallback_reason && <small className="hint">{agentRun.fallback_reason}</small>}<small>Searched: {agentRun.queries.join(' · ')}</small><small className="hint">The agent only recommends. Category, features, budget and seller are rechecked by ATLAS, and you approve any payment.</small></div>}
           {candidates.length > 0 && <div className="search-results"><b>Results from across the web · agent picks first</b><p>ATLAS searches the open web, removes look-alike and unsafe sites, and labels every seller as trusted or unknown. Search preview prices are unverified; one-click simulation is available for strong category matches with an INR amount in the preview. Final simulated payment still needs your approval.</p>{candidates.map((item, index) => <article className="search-result" key={item.candidate_id}><div className="rank-heading"><strong>#{index + 1} · Match {item.rank_score}/100{item.agent_reason ? ' · ✦ Agent pick' : ''}</strong><span className={item.category_match ? 'match-ok' : 'match-low'}>{item.category_match ? 'Category match' : 'Category unclear'}</span></div><a href={item.url} target="_blank" rel="noreferrer">{item.title} ↗</a><small><b className={item.seller_trust === 'unknown' ? 'allowlisted-badge seller-unknown' : 'allowlisted-badge'}>{item.seller_trust === 'unknown' ? '⚠ UNKNOWN SELLER' : `TRUSTED SELLER · ${item.allowlisted_site}`}</b> · {new URL(item.url).hostname} · {item.indicative_price_paise ? `${inr(item.indicative_price_paise)} preview` : 'INR preview price unavailable'}</small>{item.agent_reason && <p className="agent-reason"><b>Why the agent picked it:</b> {item.agent_reason}</p>}{item.seller_trust === 'unknown' && <p className="seller-warning">⚠ {item.seller_trust_reason || 'This seller is not on the ATLAS trusted list.'} Check the site before allowing it in a mandate. One-click simulation is off for unknown sellers.</p>}<p>{item.snippet}</p><ul>{item.ranking_reasons.map(reason => <li key={reason}>{reason}</li>)}</ul>{item.missing_features.length > 0 && <small>Not found in listing: {item.missing_features.join(', ')}</small>}{(!mandate || mandate.status !== 'active') && <small className="hint">Create the simulated mandate first; trusted sellers in these results are included, and you can tick unknown ones.</small>}{mandate?.status === 'active' && !sellerAllowed(item.url) && sellerFixPrompt(item)}<div className="candidate-actions"><button className="text-button" type="button" onClick={() => { if (selectedCandidate?.candidate_id === item.candidate_id) return; setCartItem(null); setProposal(null); setSelectedCandidate(item); setRetailerPrice(''); setSelectedOptions(''); setPriceChecked(false) }}>{selectedCandidate?.candidate_id === item.candidate_id ? 'Selected listing' : 'Choose for manual review'}</button><button className="secondary" type="button" disabled={busy || item.seller_trust === 'unknown' || mandate?.status !== 'active' || !mandate?.approved_sellers.includes(new URL(item.url).hostname.toLowerCase()) || !item.category_match || item.rank_score < 80 || !item.indicative_price_paise || proposal?.product.source_candidate_id === item.candidate_id} onClick={() => createProposal(undefined, item)}>{busy ? 'Preparing…' : proposal?.product.source_candidate_id === item.candidate_id ? 'Simulation ready' : 'Buy · start simulation'} →</button></div></article>)}</div>}
-          {selectedCandidate && <div className="selected-product">
+          {selectedCandidate && <div className="selected-product" id="chosen-listing">
             {selectedCandidate.capture_source === 'extension' && <p className="capture-banner"><b>Added from {selectedCandidate.allowlisted_site} by the ATLAS extension.</b> The store's real cart was not used. {selectedCandidate.page_price_paise ? `Price read from the page: ${inr(selectedCandidate.page_price_paise)}${selectedCandidate.page_price_origin === 'user' ? ' (entered by you)' : ''}.` : 'No price could be read from the page; enter the price you saw.'} Check the details below, then add it to the ATLAS cart.</p>}
             <b>Selected listing: {selectedCandidate.title}</b>
+            {selectedCandidate.capture_source === 'browse' && <p>{selectedCandidate.indicative_price_paise ? `ATLAS last saw this at ${inr(selectedCandidate.indicative_price_paise)}. ` : ''}Check today's price on the store page before you add it.</p>}
             <p>Open the seller's page in this browser. If sign-in is required, sign in directly with the retailer; ATLAS never receives or saves that password. Your browser may remember that retailer session for future visits. Then choose the exact option and confirm its price. ATLAS does not read or change the retailer cart.</p>
             <a className="source-link" href={selectedCandidate.url} target="_blank" rel="noreferrer">Open seller's product page ↗</a>
             <label htmlFor="selected-options">YOUR SELECTED COLOR, SIZE, MODEL OR VARIANT</label>
@@ -403,6 +437,7 @@ export default function App() {
       </section>
     </div>
     <section className="ledger-panel"><div className="panel-head"><span className="step">04</span><div><h2>Simulated payment ledger</h2><p>Fake-money reserve, debit, merchant credit, and release entries.</p></div></div>{ledger.length === 0 ? <p className="empty-ledger">Ledger entries appear when you create a simulated mandate or approve a purchase.</p> : <div className="ledger-list">{ledger.slice(0, 6).map(entry => <div className="ledger-row" key={entry.entry_id}><span><b>{entry.entry_type.replaceAll('_', ' ')}</b><small>{entry.owner_name} · {new Date(entry.created_at).toLocaleString()}</small></span><strong className={entry.balance_delta_paise < 0 ? 'ledger-out' : 'ledger-in'}>{ledgerAmount(entry)}</strong></div>)}</div>}</section>
+    </>}
     {payView && <AtlasPay view={payView} wallet={wallet.find(a => a.account_type === 'customer')} ledger={ledger} mandate={mandate} onClose={() => setPayView(null)} onApproveMandate={createMandate} onPay={review} onRevoke={revokeMandate} />}
     <footer><span>ATLAS IS A STUDENT SECURITY TESTBED</span><span>Simulated UPI-like rail · Fake funds only · No NPCI connection</span></footer>
   </main>

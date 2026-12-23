@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -21,7 +21,9 @@ from .india_price import extract_indicative_inr_paise
 from .cart_capture import dismiss_capture, extension_origin, is_extension_request, latest_capture, record_capture
 from .categories import canonical_category, is_known_category
 from .schemas import (AgentIntentRequest, AgentIntentSuggestion, AgentRerankRequest, AgentRerankResult,
-                      AgentSearchResult, CartCaptureInput)
+                      AgentSearchResult, BrowseCategory, BrowseChoice,
+                      BrowseCover, CartCaptureInput)
+from .browse import UnknownCategoryError, browse, choose_item, covers, refresh_quietly
 from .agent import keyword_search, looks_like_listing_page, rerank_with_ai, suggest_intent
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -131,6 +133,37 @@ def agent_search(payload: ProductSearchRequest) -> dict:
             "fallback": outcome["fallback_reason"] is not None,
         })
     return {**outcome, "picks": picks, "candidates": picks + others}
+
+
+@app.get("/api/browse", response_model=list[BrowseCover])
+def browse_covers() -> list[dict]:
+    """One saved photo per category for the home page. Runs no search."""
+    return covers()
+
+
+@app.get("/api/browse/{category}", response_model=BrowseCategory)
+def browse_category(category: str, background: BackgroundTasks) -> dict:
+    """Products for one category, from saved trusted-store results. Only the first visit ever waits on a search."""
+    try:
+        result, needs_refresh = browse(category)
+    except UnknownCategoryError as exc:
+        raise HTTPException(status_code=404, detail="ATLAS has no such category.") from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if needs_refresh:
+        background.add_task(refresh_quietly, category)
+    return result
+
+
+@app.post("/api/browse/{category}/{item_id}/choose", response_model=BrowseChoice)
+def choose_browsed_item(category: str, item_id: str) -> dict:
+    """Make a browsed product a candidate for manual review. The user still confirms price and options."""
+    try:
+        return choose_item(category, item_id)
+    except UnknownCategoryError as exc:
+        raise HTTPException(status_code=404, detail="ATLAS has no such category.") from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.post("/api/agent/rerank", response_model=AgentRerankResult)

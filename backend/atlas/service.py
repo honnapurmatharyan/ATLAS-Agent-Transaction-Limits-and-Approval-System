@@ -168,6 +168,9 @@ class AtlasService:
                     conn.rollback()
                     raise ValueError("This seller is blocked as unsafe or a look-alike, or its address changed. Search again.")
                 candidate_trust = seller_tier(candidate["source_domain"])
+                if payload.simulation_checkout and candidate["capture_source"] == "browse":
+                    conn.rollback()
+                    raise ValueError("Prices shown while browsing may be days old. Open the store page and confirm the price first.")
                 if payload.simulation_checkout and candidate_trust != "trusted":
                     conn.rollback()
                     raise ValueError("One-click simulation is only available for trusted sellers. Use manual review for this seller.")
