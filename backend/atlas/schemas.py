@@ -1,0 +1,337 @@
+from datetime import datetime
+from enum import StrEnum
+
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+from .categories import CATEGORIES, canonical_category
+
+
+def _known_category(value: str) -> str:
+    category = canonical_category(value.strip())
+    if not category:
+        raise ValueError("Category cannot be blank")
+    if category not in CATEGORIES:
+        raise ValueError("Unsupported category. Choose one of: " + ", ".join(CATEGORIES))
+    return category
+
+
+DEMO_SELLER = "Atlas Demo Store"
+
+
+class DecisionStatus(StrEnum):
+    PENDING_REVIEW = "pending_review"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    BLOCKED = "blocked"
+
+
+class MandateStatus(StrEnum):
+    ACTIVE = "active"
+    REVOKED = "revoked"
+    EXPIRED = "expired"
+
+
+class MandateCreate(BaseModel):
+    max_total_paise: int = Field(gt=0, le=2_000_000)
+    max_per_transaction_paise: int = Field(gt=0, le=2_000_000)
+    duration_days: int = Field(ge=1, le=90)
+    approved_sellers: list[str] = Field(default_factory=lambda: ["Atlas Demo Store"], max_length=60)
+    # Sellers outside the trusted list may be included only when the user explicitly
+    # acknowledges each one. Look-alike/blocked sellers are always rejected.
+    acknowledged_unknown_sellers: list[str] = Field(default_factory=list, max_length=60)
+
+    @model_validator(mode="after")
+    def per_transaction_must_fit_total(self):
+        def host(value: str) -> str:
+            value = value.strip()
+            return value if value == DEMO_SELLER else value.lower().rstrip(".")
+        self.approved_sellers = list(dict.fromkeys(host(s) for s in self.approved_sellers if s.strip()))
+        self.acknowledged_unknown_sellers = [host(s) for s in self.acknowledged_unknown_sellers if s.strip()]
+        if self.max_per_transaction_paise > self.max_total_paise:
+            raise ValueError("Per-transaction limit cannot exceed total mandate limit")
+        return self
+
+
+class Mandate(BaseModel):
+    mandate_id: str
+    max_total_paise: int
+    max_per_transaction_paise: int
+    amount_spent_paise: int
+    reserve_remaining_paise: int
+    released_paise: int
+    approved_sellers: list[str]
+    status: MandateStatus
+    created_at: datetime
+    expires_at: datetime
+    revoked_at: datetime | None = None
+
+
+class PurchaseIntent(BaseModel):
+    category: str = Field(min_length=1, max_length=80)
+    required_features: list[str] = Field(default_factory=list, max_length=12)
+    max_price_paise: int = Field(gt=0, le=100_000_000)
+
+    @model_validator(mode="after")
+    def normalize_features(self):
+        cleaned = [feature.strip() for feature in self.required_features if feature.strip()]
+        self.required_features = list(dict.fromkeys(cleaned))
+        self.category = _known_category(self.category)
+        return self
+
+
+class PurchaseRequest(BaseModel):
+    mandate_id: str
+    request: str = Field(min_length=3, max_length=1000)
+    intent: PurchaseIntent
+    candidate_id: str | None = None
+    confirmed_price_paise: int | None = Field(default=None, gt=0, le=100_000_000)
+    price_checked_by_user: bool = False
+    selected_options: str | None = Field(default=None, max_length=160)
+    simulation_checkout: bool = False
+
+    @model_validator(mode="after")
+    def live_candidate_requires_price_confirmation(self):
+        if self.candidate_id and not self.simulation_checkout and not self.price_checked_by_user:
+            raise ValueError("Review and confirm the product details before creating a live-product proposal")
+        if self.candidate_id and not self.simulation_checkout and not (self.selected_options and self.selected_options.strip()):
+            raise ValueError("Enter the exact color, size, model, or other option you selected on the official page")
+        if self.selected_options is not None:
+            self.selected_options = self.selected_options.strip() or None
+        if not self.candidate_id and self.confirmed_price_paise is not None:
+            raise ValueError("A confirmed live price requires a selected search result")
+        return self
+
+
+class ProductSearchRequest(BaseModel):
+    request: str = Field(min_length=3, max_length=500)
+    max_price_paise: int = Field(gt=0, le=100_000_000)
+    category: str = Field(min_length=1, max_length=80)
+    required_features: list[str] = Field(default_factory=list, max_length=12)
+    # False returns keyword-ranked results at once; the AI can then rerank them via /api/agent/rerank.
+    use_ai: bool = True
+
+    @model_validator(mode="after")
+    def normalize_search_intent(self):
+        self.category = _known_category(self.category)
+        self.required_features = list(dict.fromkeys(
+            feature.strip() for feature in self.required_features if feature.strip()
+        ))
+        if any(len(feature) > 80 for feature in self.required_features):
+            raise ValueError("Each required feature must be 80 characters or fewer")
+        return self
+
+
+class ProductSearchResult(BaseModel):
+    candidate_id: str
+    title: str
+    url: str
+    snippet: str
+    score: float | None = None
+    rank_score: int = Field(ge=0, le=100)
+    category_match: bool
+    matched_features: list[str]
+    missing_features: list[str]
+    ranking_reasons: list[str]
+    price_status: Literal["unverified"] = "unverified"
+    indicative_price_paise: int | None = Field(default=None, gt=0)
+    allowlisted_site: str  # seller display name (kept for API compatibility)
+    seller_trust: Literal["trusted", "unknown"] = "trusted"
+    seller_trust_reason: str = ""
+
+
+class AgentPick(ProductSearchResult):
+    agent_reason: str = Field(max_length=300)
+
+
+class AgentSearchResult(BaseModel):
+    """The shopping agent's recommendations. Advisory only; never an authorization."""
+    mode: Literal["llm", "fallback", "keyword"]
+    fallback_reason: str | None = None
+    queries: list[str]
+    summary: str
+    picks: list[AgentPick]
+    candidates: list[ProductSearchResult]
+
+
+class AgentRerankRequest(ProductSearchRequest):
+    """Ask the AI to pick from candidates a previous search stored (it runs no new search)."""
+    candidate_ids: list[str] = Field(min_length=1, max_length=30)
+
+
+class AgentRerankResult(BaseModel):
+    """AI picks among stored candidates. Advisory only; on failure picks is empty."""
+    mode: Literal["llm", "fallback"]
+    fallback_reason: str | None = None
+    summary: str = ""
+    picks: list[AgentPick]
+
+
+class AgentIntentRequest(BaseModel):
+    request: str = Field(min_length=3, max_length=500)
+
+
+class AgentIntentSuggestion(BaseModel):
+    """Suggested intent for the user to review, edit, and apply. Not binding by itself."""
+    mode: Literal["llm", "fallback"]
+    fallback_reason: str | None = None
+    category: str
+    required_features: list[str] = Field(max_length=6)
+    max_price_rupees: int | None = Field(default=None, gt=0, le=1_000_000)
+    # The brand the sentence names, spelled properly ("wild craft" -> "Wildcraft"), if any.
+    brand: str | None = Field(default=None, max_length=60)
+    # The sentence as search words: the price phrase removed and the brand spelled properly.
+    search_text: str = Field(default="", max_length=500)
+    summary: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def known_category(self):
+        self.category = _known_category(self.category)
+        return self
+
+
+class CartCaptureInput(BaseModel):
+    """What the extension observed on an official product page. Untrusted page data."""
+    url: str = Field(min_length=12, max_length=2000)
+    title: str = Field(min_length=1, max_length=240)
+    page_price_paise: int | None = Field(default=None, gt=0, le=100_000_000)
+    price_text: str = Field(default="", max_length=120)
+    price_origin: Literal["json-ld", "meta", "page-text", "user", "none"] = "none"
+    selected_options: str = Field(default="", max_length=160)
+
+    @model_validator(mode="after")
+    def clean(self):
+        self.title = " ".join(self.title.split())
+        self.selected_options = " ".join(self.selected_options.split())
+        if not self.title:
+            raise ValueError("A product title is required")
+        return self
+
+
+class ProductInspection(BaseModel):
+    candidate_id: str
+    status: Literal["inspected", "manual_review_required", "blocked"]
+    product_name: str | None = None
+    description: str | None = None
+    source_url: str
+    source_domain: str
+    inspected_url: str | None = None
+    price_paise: int | None = Field(default=None, gt=0)
+    currency: str | None = None
+    availability: str | None = None
+    seller_name: str | None = None
+    checked_at: datetime | None = None
+    message: str
+
+
+class ImageAnalysis(BaseModel):
+    category: str
+    color: str = Field(max_length=60)
+    style: str = Field(max_length=100)
+    features: list[str] = Field(max_length=10)
+    visual_summary: str = Field(min_length=1, max_length=300)
+    confidence: Literal["low", "medium", "high"]
+
+    @model_validator(mode="after")
+    def known_category(self):
+        self.category = _known_category(self.category)
+        return self
+
+
+class Product(BaseModel):
+    product_id: str
+    name: str
+    category: str
+    description: str
+    seller: str
+    price_paise: int
+    image_url: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    source_candidate_id: str | None = None
+    source_url: str | None = None
+    source_domain: str | None = None
+    allowlisted_site: str | None = None
+    candidate_created_at: datetime | None = None
+    inspected_at: datetime | None = None
+    listed_seller_name: str | None = None
+    inspection_status: Literal["inspected", "manual_review_required"] | None = None
+    inspection_url: str | None = None
+    selected_options: str | None = Field(default=None, max_length=160)
+    simulation_only: bool = False
+    capture_source: Literal["extension"] | None = None
+    page_price_paise: int | None = None
+    seller_trust: Literal["trusted", "unknown", "blocked"] | None = None
+
+
+class ReviewProposal(BaseModel):
+    proposal_id: str
+    mandate_id: str
+    request: str
+    intent: PurchaseIntent
+    product: Product
+    policy_status: DecisionStatus
+    reason_codes: list[str]
+    created_at: datetime
+
+
+class ReviewAction(BaseModel):
+    action: str = Field(pattern="^(approve|reject)$")
+
+
+class LocalProfileInput(BaseModel):
+    full_name: str = Field(default="", max_length=120)
+    email: str = Field(default="", max_length=254)
+    phone: str = Field(default="", max_length=40)
+    save_consent: bool
+
+    @model_validator(mode="after")
+    def require_consent_and_some_data(self):
+        if not self.save_consent:
+            raise ValueError("Explicit consent is required to save profile data")
+        self.full_name, self.email, self.phone = self.full_name.strip(), self.email.strip(), self.phone.strip()
+        if not any((self.full_name, self.email, self.phone)):
+            raise ValueError("Enter at least one profile detail")
+        return self
+
+
+class RetailerConsentInput(BaseModel):
+    host: str = Field(min_length=1, max_length=253)
+    fields: list[Literal["full_name", "email", "phone"]] = Field(min_length=1)
+    consent: bool
+
+    @model_validator(mode="after")
+    def require_explicit_consent(self):
+        if not self.consent:
+            raise ValueError("Explicit consent is required to record retailer data-sharing preferences")
+        self.fields = list(dict.fromkeys(self.fields))
+        return self
+
+
+class PurchaseResult(BaseModel):
+    proposal_id: str
+    status: DecisionStatus
+    message: str
+    simulated_transaction_id: str | None = None
+
+
+class WalletSnapshot(BaseModel):
+    account_id: str
+    owner_name: str
+    balance_paise: int
+    reserved_paise: int
+    available_paise: int
+    account_type: str
+
+
+class LedgerEntry(BaseModel):
+    entry_id: str
+    reference_id: str
+    account_id: str
+    owner_name: str
+    entry_type: str
+    amount_paise: int
+    balance_delta_paise: int
+    reserved_delta_paise: int
+    created_at: datetime
+

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body { font: 13px system-ui, sans-serif; width: 270px; margin: 0; padding: 14px; color: #1d2433; }
+    h1 { font-size: 15px; margin: 0 0 10px; }
+    .status { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: #f2f4f7; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #98a2b3; }
+    .on .dot { background: #12b76a; } .off .dot { background: #f04438; }
+    label { display: flex; gap: 8px; align-items: center; margin: 12px 0; }
+    button { width: 100%; padding: 8px; border: 0; border-radius: 8px; background: #1d4ed8; color: #fff; font-weight: 600; cursor: pointer; }
+    .site { margin: 0 0 12px; padding: 8px 10px; border-radius: 8px; background: #f9fafb; border: 1px solid #eaecf0; font-size: 12px; line-height: 1.4; }
+    .site.warn { background: #fffbeb; border-color: #fcd34d; } .site.bad { background: #fef3f2; border-color: #fda29b; }
+    .site-button { margin-top: 8px; background: #344054; }
+    p { color: #475467; font-size: 12px; line-height: 1.4; margin: 10px 0 0; }
+  </style>
+</head>
+<body>
+  <h1>ATLAS Cart Capture</h1>
+  <div id="status" class="status"><span class="dot"></span><span id="status-text">Checking ATLAS…</span></div>
+  <label><input type="checkbox" id="enabled" /> Capture Add to cart</label>
+  <div id="site" class="site" hidden>
+    <div id="site-text"></div>
+    <button id="site-toggle" type="button" class="site-button" hidden></button>
+  </div>
+  <button id="open" type="button">Open ATLAS</button>
+  <p>On trusted India stores, and on other sites you turn on, Add to cart becomes a fake-money ATLAS simulation. No real order or payment is made. Look-alike sites are refused.</p>
+  <script src="popup.js"></script>
+</body>
+</html>

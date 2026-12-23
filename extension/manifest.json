@@ -1,0 +1,84 @@
+{
+  "manifest_version": 3,
+  "name": "ATLAS Cart Capture",
+  "version": "0.2.0",
+  "description": "Turns Add to cart on trusted India stores, and on any other site you turn it on for, into an ATLAS fake-money simulation. Never places real orders.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0+hr309utJZNn5JBmDrkKzUQKQ8KOFPZhi31ILAWHuFibbW+eewpTwcYO2rJ+ABOgFcKH/Ji6s35hPtt/eC8axekfxZjxu6bnBaJyfhye5tx7YzLj3qxOge/cPK8qt4OsfTYqbWilJh0FZIQa94RKiNW62OwdMgRo41YRwljzFhNlEv6CN5ZIb/HVcxk3r4bwVvkx867KQvgJfVYXT8Pp7bK39SpfXN6dBLxxtC9c3tRGq11HHB7MDB+Z3wgSs4ih6C0AoBFnAHmKhD6B+Upw0Fp1otZ83b5ADGYSI5X25xgWYiQFSg/W/nmxiWHrae0JR+TEO+mBn1M6EEzaxEd7QIDAQAB",
+  "permissions": [
+    "storage",
+    "alarms",
+    "scripting",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8000/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://apple.com/in/*",
+        "https://www.apple.com/in/*",
+        "https://samsung.com/in/*",
+        "https://www.samsung.com/in/*",
+        "https://oneplus.in/*",
+        "https://www.oneplus.in/*",
+        "https://mi.com/in/*",
+        "https://www.mi.com/in/*",
+        "https://dell.com/en-in/*",
+        "https://www.dell.com/en-in/*",
+        "https://hp.com/in-en/*",
+        "https://www.hp.com/in-en/*",
+        "https://lenovo.com/in/en/*",
+        "https://www.lenovo.com/in/en/*",
+        "https://nike.in/*",
+        "https://www.nike.in/*",
+        "https://adidas.co.in/*",
+        "https://www.adidas.co.in/*",
+        "https://decathlon.in/*",
+        "https://www.decathlon.in/*",
+        "https://in.puma.com/*",
+        "https://amazon.in/*",
+        "https://www.amazon.in/*",
+        "https://flipkart.com/*",
+        "https://www.flipkart.com/*",
+        "https://croma.com/*",
+        "https://www.croma.com/*",
+        "https://reliancedigital.in/*",
+        "https://www.reliancedigital.in/*",
+        "https://vijaysales.com/*",
+        "https://www.vijaysales.com/*",
+        "https://tatacliq.com/*",
+        "https://www.tatacliq.com/*",
+        "https://myntra.com/*",
+        "https://www.myntra.com/*",
+        "https://ajio.com/*",
+        "https://www.ajio.com/*",
+        "https://nykaa.com/*",
+        "https://www.nykaa.com/*",
+        "https://jiomart.com/*",
+        "https://www.jiomart.com/*",
+        "https://meesho.com/*",
+        "https://www.meesho.com/*",
+        "https://boat-lifestyle.com/*",
+        "https://www.boat-lifestyle.com/*",
+        "https://gonoise.com/*",
+        "https://www.gonoise.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "action": {
+    "default_title": "ATLAS Cart Capture",
+    "default_popup": "popup.html"
+  },
+  "optional_host_permissions": [
+    "https://*/*"
+  ]
+}

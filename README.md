@@ -1,0 +1,69 @@
+# ATLAS
+
+Automated Transaction Legitimacy and Assurance Structure: a security testbed for user-reviewed, agent-proposed purchases.
+
+The current local web app uses live web search and optional image analysis when configured, plus a one-item ATLAS simulation cart, a SQLite mandate store, a backend policy gate, and a fake-money ledger. The cart carries the exact selected listing, variant, and user-confirmed price into ATLAS's review flow. An optional personal profile is stored in a separate SQLite database with Windows DPAPI encryption after explicit consent. You can open retailer listings, then simulate checkout in ATLAS. ATLAS does not submit retailer orders, connect to UPI, or move real money.
+
+## Run locally
+
+### Easiest: start automatically at sign-in
+
+Run once from the ATLAS folder (Windows PowerShell):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1
+```
+
+From then on ATLAS starts hidden whenever you sign in, serving the API and the built interface at http://127.0.0.1:8000/. Use `scripts\stop-atlas.ps1` to stop it and `scripts\uninstall-autostart.ps1` to turn autostart off. Then install the browser extension once; see [extension/README.md](extension/README.md).
+
+For development you can still run the backend and the Vite dev server separately:
+
+### Backend
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn atlas.main:app --reload
+```
+
+API docs: http://127.0.0.1:8000/docs
+
+Optional AI features: copy `backend/.env.example` to `backend/.env` and set `TAVILY_API_KEY` for live search and `GEMINI_API_KEY` for the AI shopping agent and image analysis. Keep both keys local; do not put them in frontend code or commit them. `GEMINI_MODEL` defaults to `gemini-3.8-flash`. Optionally set `GROQ_API_KEY` (free Groq account; `GROQ_MODEL` defaults to `openai/gpt-oss-20b`) and Groq runs the agent instead of Gemini, which is usually much faster; images still use Gemini. Search results always appear first with keyword ranking (about 1-2 seconds); the AI then reranks them in the background, capped at 15 seconds, and if it is slow or unavailable the keyword ranking stays. Without keys, the local demo catalog and simulated payment remain available, while the corresponding live feature reports that it needs configuration.
+
+### Frontend
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+Frontend: http://localhost:5173
+
+## Add to cart on a real store (browser extension)
+
+With the ATLAS Cart Capture extension installed, clicking **Add to cart** on a trusted India store (or another shop you turn on in the extension popup) opens a small ATLAS panel instead of the store's cart. It shows the product, the price read from the page and the options you picked; after you confirm, the item appears in ATLAS for review and the normal mandate flow takes over. Only the ATLAS extension can add captured items, and look-alike or unsafe sites are refused, using the same seller checks as search. No real order is placed.
+
+## Current local security flow
+
+1. Type what you are looking for in one box (for example "black wireless mouse under ₹1,500"). ATLAS reads the product type, brand, features and budget from the sentence, including typos, split brand names and budgets such as "budged 5000", "5k" or "between 2000 and 5000", shows them as "ATLAS understood: …", and lets you correct them with **Not right? Edit**. Optionally consent to send a reference image to Gemini, review its visual suggestions, and apply or edit them. Live search covers the open web, focused on India. Each seller is labeled **trusted** (official brand stores plus Amazon India, Flipkart, Croma, Reliance Digital, Vijay Sales, Tata CLiQ, Myntra, AJIO, Nykaa, JioMart, Meesho, boAt and Noise), **unknown** (shown with a warning), or **blocked** (look-alike or unsafe sites such as `amaz0n-deals.in`, which are dropped). **Search shops for this item**: results appear at once with keyword ranking, then, with a Groq or Gemini key, the AI reranks them and lists its picks first with a reason for each; it can only recommend, never propose or pay. Results are also ranked by category (backpack, headphones, shoes, watch, phone, laptop, tablet, mouse, keyboard, monitor, speaker, power bank, or other), text-matched features, and search relevance; scores are heuristic only.
+2. Create the simulated mandate (up to ₹20,000, matching the fake wallet). Trusted sellers in the current search results are added automatically, plus the demo store. Unknown sellers are added only if you tick them; only sellers in the mandate can be paid. ATLAS reserves fake funds from the demo wallet. If replacing an existing mandate, revoke the old one first.
+3. From a trusted-seller search result with an INR price in its snippet, click **Buy · start simulation**. ATLAS adds the same listing to its in-memory cart, extracts the INR preview amount, and opens a proposal for review. The amount is not verified and options are marked unselected. If the snippet has no INR amount, use **Choose for manual review** to enter and confirm the exact variant and price.
+4. ATLAS checks mandate status, available balance, category, required features, purchase budget, and seller. Review the listing, seller, displayed amount, and simulation notice; then explicitly approve or reject. Approval rechecks candidate freshness, mandate, seller, intent, budget, and spending caps, then debits fake reserved funds and credits a local simulated merchant. It does not place an order with a retailer or automatically approve the one-click flow.
+5. Revoke or expire a mandate to release unused fake funds. Wallets, ledger entries, mandates, proposals, payments, and audit events persist in `backend/data/atlas.sqlite3`.
+
+The simulated rail is a teaching/test model inspired by reserve-based payment flows. It is not connected to UPI, NPCI, a bank, or a payment provider.
+
+Seller trust labels judge host names only; it cannot prove that a product is genuine, that a page has not been compromised, or that a purchase will be fulfilled. ATLAS does not automatically fetch product pages because no official product API or site authorization is configured; users open and verify the live page themselves. Any retailer login happens directly on that retailer's page; ATLAS never receives or saves retailer passwords. The browser may keep the retailer's own session for later visits. The trusted list and look-alike rules are in `backend/atlas/seller_trust.py`.
+
+The optional local profile stores only name, email, and phone in `backend/data/atlas_profile.sqlite3`, separately from the payment, mandate, cart, and audit database. The UI requires a separate checkbox before saving and supports deletion. Windows DPAPI binds encryption to the current Windows user. This reduces exposure from offline database inspection or another Windows account, but does not defend against malware running as the same user. The app is currently single-user and local-only; do not expose its API to a network. Profile details are not automatically sent to stores or inserted into retailer forms. Retailer account creation and sign-in remain user-driven on the official retailer site; ATLAS does not store passwords, OTPs, Google tokens, cookies, or payment credentials. Consent records are informational and do not enable data sharing.
+
+## Planned slices
+
+- Improve image-to-product retrieval and evaluation against a labeled image/request set.
+- Attack scenarios and baseline-versus-defence evaluation.
+- Optional provider sandbox adapter after provider access and credentials are available.
+
+See [docs/SECURITY_CORE.md](docs/SECURITY_CORE.md) for the implemented security model and its current boundaries.
