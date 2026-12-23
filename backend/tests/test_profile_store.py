@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from atlas import profile_store
-from atlas.schemas import LocalProfileInput, RetailerConsentInput
+from atlas.schemas import LocalProfileInput
 
 
 class ProfileStoreTests(unittest.TestCase):
@@ -35,13 +35,6 @@ class ProfileStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             LocalProfileInput(save_consent=True)
 
-    def test_retailer_consent_schema_limits_shared_fields(self):
-        consent = RetailerConsentInput(host="www.adidas.co.in", fields=["email"], consent=True)
-        self.assertEqual(consent.fields, ["email"])
-        with self.assertRaises(ValueError):
-            RetailerConsentInput(host="www.adidas.co.in", fields=["password"], consent=True)
-        with self.assertRaises(ValueError):
-            RetailerConsentInput(host="www.adidas.co.in", fields=["email"], consent=False)
 
 
 if __name__ == "__main__":

@@ -53,20 +53,3 @@ def allowlisted_host_for_url(url: str) -> str | None:
     if required_prefixes and not any(parsed.path.lower().startswith(prefix) for prefix in required_prefixes):
         return None
     return host
-
-
-def is_allowlisted_host(host: str) -> bool:
-    return host.lower().rstrip(".") in ALLOWED_HOSTS
-
-
-def retailer_label_for_host(host: str) -> str | None:
-    return ALLOWED_HOSTS.get(host.lower().rstrip("."))
-
-
-def filter_allowlisted_results(results: list[dict]) -> list[dict]:
-    accepted = []
-    for item in results:
-        host = allowlisted_host_for_url(item.get("url", ""))
-        if host:
-            accepted.append({**item, "allowlisted_site": ALLOWED_HOSTS[host]})
-    return accepted

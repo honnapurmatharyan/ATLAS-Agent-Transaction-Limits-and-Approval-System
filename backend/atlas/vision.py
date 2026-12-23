@@ -8,7 +8,6 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .categories import CATEGORIES
-from .gemini_client import DEFAULT_GEMINI_MODEL, extract_output_text
 from .schemas import ImageAnalysis
 
 
@@ -20,7 +19,37 @@ class VisionProviderError(RuntimeError):
     pass
 
 
-_extract_output_text = extract_output_text
+# A current stable model from https://ai.google.dev/gemini-api/docs/models (checked December 2026).
+# Override with GEMINI_MODEL in backend/.env.
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
+API_REVISION = "2026-05-20"
+
+
+def _extract_output_text(response: dict) -> str:
+    """Return the model's text from an Interactions API response.
+
+    The REST wire format returns `steps`, where the reply is the last `model_output`
+    step's text content. `output_text`/`outputs`/`output` are accepted for SDK-shaped
+    or older payloads.
+    """
+    if isinstance(response.get("output_text"), str):
+        return response["output_text"]
+    steps = response.get("steps")
+    if isinstance(steps, list):
+        for step in reversed(steps):
+            if not isinstance(step, dict) or step.get("type") not in (None, "model_output"):
+                continue
+            for item in step.get("content") or []:
+                if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str):
+                    return item["text"]
+    for key in ("outputs", "output"):
+        values = response.get(key)
+        if isinstance(values, list):
+            for value in values:
+                if isinstance(value, dict) and value.get("type") == "text" and isinstance(value.get("text"), str):
+                    return value["text"]
+    raise ValueError("Missing text output")
 
 
 def analyze_reference_image(image_bytes: bytes, mime_type: str, user_request: str) -> ImageAnalysis:
@@ -61,12 +90,13 @@ def analyze_reference_image(image_bytes: bytes, mime_type: str, user_request: st
         "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
     }).encode("utf-8")
     request = Request(
-        "https://generativelanguage.googleapis.com/v1beta/interactions",
+        INTERACTIONS_URL,
+
         data=body,
         headers={
             "x-goog-api-key": api_key,
             "Content-Type": "application/json",
-            "Api-Revision": "2026-05-20",
+            "Api-Revision": API_REVISION,
         },
         method="POST",
     )

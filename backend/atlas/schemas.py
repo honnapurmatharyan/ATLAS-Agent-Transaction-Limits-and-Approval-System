@@ -110,7 +110,6 @@ class ProductSearchRequest(BaseModel):
     category: str = Field(min_length=1, max_length=80)
     required_features: list[str] = Field(default_factory=list, max_length=12)
     # False returns keyword-ranked results at once; the AI can then rerank them via /api/agent/rerank.
-    use_ai: bool = True
 
     @model_validator(mode="after")
     def normalize_search_intent(self):
@@ -292,19 +291,6 @@ class LocalProfileInput(BaseModel):
         self.full_name, self.email, self.phone = self.full_name.strip(), self.email.strip(), self.phone.strip()
         if not any((self.full_name, self.email, self.phone)):
             raise ValueError("Enter at least one profile detail")
-        return self
-
-
-class RetailerConsentInput(BaseModel):
-    host: str = Field(min_length=1, max_length=253)
-    fields: list[Literal["full_name", "email", "phone"]] = Field(min_length=1)
-    consent: bool
-
-    @model_validator(mode="after")
-    def require_explicit_consent(self):
-        if not self.consent:
-            raise ValueError("Explicit consent is required to record retailer data-sharing preferences")
-        self.fields = list(dict.fromkeys(self.fields))
         return self
 
 

@@ -255,7 +255,7 @@ class AiGroundingTests(unittest.TestCase):
 
     def test_keyword_fallback_reads_the_same_when_the_ai_fails(self):
         def broken(*_args, **_kw):
-            raise agent.gemini_client.GeminiProviderError("down")
+            raise agent.ai_client.AiProviderError("down")
         with mock.patch.dict(os.environ, {"GROQ_API_KEY": "", "GEMINI_API_KEY": ""}):
             reading = agent.suggest_intent("black wild craft bag budged 5000", llm_fn=broken)
         self.assertEqual(reading["mode"], "fallback")

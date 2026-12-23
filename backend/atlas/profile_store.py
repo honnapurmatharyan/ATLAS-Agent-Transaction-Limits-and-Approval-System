@@ -1,4 +1,4 @@
-"""Separate local store for optional personal profile data and retailer consent.
+"""Separate local store for optional personal profile data.
 
 Profile data is encrypted with Windows DPAPI for the current Windows user. This
 does not protect against malware or processes running as that same user.
@@ -12,7 +12,6 @@ import sqlite3
 from contextlib import contextmanager
 from ctypes import wintypes
 from datetime import UTC, datetime
-from pathlib import Path
 
 from .database import DATA_DIR
 
@@ -80,9 +79,6 @@ def initialize_profile_store() -> None:
           profile_id INTEGER PRIMARY KEY CHECK(profile_id=1), encrypted_payload BLOB NOT NULL,
           updated_at TEXT NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS retailer_consents (
-          host TEXT PRIMARY KEY, fields_json TEXT NOT NULL, granted_at TEXT NOT NULL, revoked_at TEXT
-        );
         """)
 
 
@@ -109,27 +105,3 @@ def read_profile() -> dict | None:
 def delete_profile() -> None:
     with _connect() as conn:
         conn.execute("DELETE FROM profile WHERE profile_id=1")
-        conn.execute("DELETE FROM retailer_consents")
-
-
-def grant_retailer_consent(host: str, fields: list[str]) -> str:
-    now = datetime.now(UTC).isoformat()
-    with _connect() as conn:
-        conn.execute("INSERT INTO retailer_consents(host,fields_json,granted_at,revoked_at) VALUES(?,?,?,NULL) "
-                     "ON CONFLICT(host) DO UPDATE SET fields_json=excluded.fields_json,granted_at=excluded.granted_at,revoked_at=NULL",
-                     (host, json.dumps(sorted(set(fields))), now))
-    return now
-
-
-def list_retailer_consents() -> list[dict]:
-    with _connect() as conn:
-        rows = conn.execute("SELECT host,fields_json,granted_at,revoked_at FROM retailer_consents ORDER BY host").fetchall()
-    return [{"host": r["host"], "fields": json.loads(r["fields_json"]), "granted_at": r["granted_at"],
-             "revoked_at": r["revoked_at"]} for r in rows]
-
-
-def revoke_retailer_consent(host: str) -> bool:
-    with _connect() as conn:
-        cur = conn.execute("UPDATE retailer_consents SET revoked_at=? WHERE host=? AND revoked_at IS NULL",
-                           (datetime.now(UTC).isoformat(), host))
-    return cur.rowcount > 0

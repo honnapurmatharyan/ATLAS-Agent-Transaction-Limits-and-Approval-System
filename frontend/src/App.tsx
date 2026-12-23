@@ -261,7 +261,7 @@ export default function App() {
       const visualTerms = imageAnalysis && imageCurrent ? ` ${imageAnalysis.visual_summary} ${imageAnalysis.features.join(' ')}` : ''
       intent = { request: `${searchWords}${visualTerms}`.slice(0, 500), category: useCategory, required_features: useFeatures.split(',').map(feature => feature.trim()).filter(Boolean), max_price_paise: Math.round(Number(useBudget) * 100) }
       // Step 1: keyword-ranked results straight away (one web search, no AI wait).
-      const response = await fetch(`${API}/agent/search`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...intent, use_ai: false }) })
+      const response = await fetch(`${API}/agent/search`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(intent) })
       const run: AgentRun = await response.json(); if (!response.ok) throw new Error((run as unknown as { detail?: string }).detail ?? 'Live product search failed')
       found = run.candidates
       setAgentRun(run); setCandidates(found); setSelectedCandidate(null); setRetailerPrice(''); setSelectedOptions(''); setPriceChecked(false); setCartItem(null)

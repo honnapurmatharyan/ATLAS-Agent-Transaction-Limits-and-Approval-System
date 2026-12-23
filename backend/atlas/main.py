@@ -8,24 +8,21 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
 from .database import database, initialize_database, json_dump, json_load
-from .schemas import ImageAnalysis, LedgerEntry, Mandate, MandateCreate, ProductInspection, ProductSearchRequest, ProductSearchResult, PurchaseRequest, PurchaseResult, ReviewAction, ReviewProposal, WalletSnapshot
+from .schemas import ImageAnalysis, LedgerEntry, Mandate, MandateCreate, ProductInspection, ProductSearchRequest, PurchaseRequest, PurchaseResult, ReviewAction, ReviewProposal, WalletSnapshot
 from .ranking import rank_candidates
 from .service import service
 from .web_search import search_products
 from .vision import VisionConfigurationError, VisionProviderError, analyze_reference_image
-from .trusted_sites import is_allowlisted_host
-from .seller_trust import assess_url, label_results, seller_host_for_url, seller_tier
+from .seller_trust import assess_url, label_results, seller_host_for_url
 from .page_inspection import inspect_product_page
-from .profile_store import (delete_profile, grant_retailer_consent, initialize_profile_store,
-                            list_retailer_consents, read_profile, revoke_retailer_consent,
-                            save_profile)
-from .schemas import LocalProfileInput, RetailerConsentInput
+from .profile_store import delete_profile, initialize_profile_store, read_profile, save_profile
+from .schemas import LocalProfileInput
 from .india_price import extract_indicative_inr_paise
 from .cart_capture import dismiss_capture, extension_origin, is_extension_request, latest_capture, record_capture
 from .categories import canonical_category, is_known_category
 from .schemas import (AgentIntentRequest, AgentIntentSuggestion, AgentRerankRequest, AgentRerankResult,
                       AgentSearchResult, CartCaptureInput)
-from .agent import looks_like_listing_page, rerank_with_ai, run_shopping_agent, suggest_intent
+from .agent import keyword_search, looks_like_listing_page, rerank_with_ai, suggest_intent
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
@@ -77,35 +74,6 @@ def remove_local_profile() -> dict[str, str]:
     return {"status": "deleted"}
 
 
-@app.get("/api/local-profile/retailer-consents")
-def get_retailer_consents() -> list[dict]:
-    return list_retailer_consents()
-
-
-@app.post("/api/local-profile/retailer-consents")
-def put_retailer_consent(payload: RetailerConsentInput) -> dict[str, str]:
-    host = payload.host.lower().rstrip(".")
-    if not is_allowlisted_host(host):
-        raise HTTPException(status_code=422, detail="Consent can only be recorded for a supported official store host")
-    try:
-        if read_profile() is None:
-            raise HTTPException(status_code=409, detail="Save a local profile before recording retailer consent")
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    granted_at = grant_retailer_consent(host, payload.fields)
-    return {"host": host, "status": "recorded_only_not_shared", "granted_at": granted_at}
-
-
-@app.delete("/api/local-profile/retailer-consents/{host}")
-def delete_retailer_consent(host: str) -> dict[str, str]:
-    normalized = host.lower().rstrip(".")
-    if not is_allowlisted_host(normalized):
-        raise HTTPException(status_code=404, detail="Supported store host not found")
-    if not revoke_retailer_consent(normalized):
-        raise HTTPException(status_code=404, detail="Active retailer consent not found")
-    return {"host": normalized, "status": "revoked"}
-
-
 def _store_candidates(results: list[dict]) -> list[dict]:
     """Persist non-blocked results as short-lived candidates; return them with INR hints and trust labels."""
     created = datetime.now(UTC)
@@ -131,27 +99,6 @@ def _store_candidates(results: list[dict]) -> list[dict]:
     return safe_results
 
 
-@app.post("/api/products/search", response_model=list[ProductSearchResult])
-def product_search(payload: ProductSearchRequest) -> list[ProductSearchResult]:
-    try:
-        query = f"{payload.request} {payload.category} {' '.join(payload.required_features)}"
-        filtered_results = label_results(
-            search_products(query, payload.max_price_paise // 100)
-        )
-        ranked = rank_candidates(
-            filtered_results,
-            payload.category,
-            payload.required_features,
-            request=payload.request,
-        )
-        # A contradictory product type in the title is not rescued by unrelated
-        # text in a search snippet (for example, a jacket page mentioning shoes).
-        results = [item for item in ranked if not item["hard_category_conflict"]]
-        return _store_candidates(results)
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
 @app.post("/api/agent/intent", response_model=AgentIntentSuggestion)
 def agent_intent(payload: AgentIntentRequest) -> dict:
     """Suggest category, features, and budget from free text. The user must apply them."""
@@ -160,15 +107,14 @@ def agent_intent(payload: AgentIntentRequest) -> dict:
 
 @app.post("/api/agent/search", response_model=AgentSearchResult)
 def agent_search(payload: ProductSearchRequest) -> dict:
-    """Run the shopping agent. It only searches and recommends; it cannot propose or pay.
+    """Search the open web and rank results without AI (step 1; /api/agent/rerank is step 2).
 
-    The user's intent in the payload is binding and is not changed by the agent. Every
-    candidate is stored with the same 5-minute expiry as a manual search, so proposal
-    creation and approval-time rechecks apply unchanged.
+    The user's intent in the payload is binding and is not changed. Every candidate is
+    stored with a 5-minute expiry, so proposal creation and approval-time rechecks apply.
     """
     try:
-        outcome = run_shopping_agent(payload.request, payload.category, payload.required_features,
-                                     payload.max_price_paise, search_fn=search_products, use_ai=payload.use_ai)
+        outcome = keyword_search(payload.request, payload.category, payload.required_features,
+                                 payload.max_price_paise, search_fn=search_products)
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     stored = {item["candidate_id"]: item for item in _store_candidates(outcome["candidates"])}
@@ -191,7 +137,7 @@ def agent_search(payload: ProductSearchRequest) -> dict:
 def agent_rerank(payload: AgentRerankRequest) -> dict:
     """Ask the AI once to pick from candidates a search already stored. Runs no new search.
 
-    Time-boxed (about 15 s, no retries). Picks can only name stored, unexpired candidates;
+    Time-boxed (about 15 s, primary then backup model, no retries). Picks can only name stored, unexpired candidates;
     on any AI problem the result has no picks and the caller keeps its keyword ranking.
     """
     now = datetime.now(UTC).isoformat()
@@ -331,18 +277,6 @@ def wallet_snapshot() -> list[dict]:
 @app.get("/api/wallet/ledger", response_model=list[LedgerEntry])
 def wallet_ledger() -> list[dict]:
     return service.wallet_ledger()
-
-
-@app.post("/api/reference-image", deprecated=True)
-async def upload_reference_image(file: UploadFile = File(...)) -> dict[str, str | int]:
-    if file.content_type not in {"image/jpeg", "image/png", "image/webp"}:
-        raise HTTPException(status_code=415, detail="Upload a JPEG, PNG, or WebP image.")
-    contents = await file.read(5_000_001)
-    if len(contents) > 5_000_000:
-        raise HTTPException(status_code=413, detail="Image must be 5 MB or smaller.")
-    # Legacy validate-only endpoint from the first slice; the UI now uses
-    # /api/reference-image/analyze. Kept for API compatibility. Nothing is stored.
-    return {"filename": file.filename or "reference-image", "size_bytes": len(contents), "status": "received_not_stored"}
 
 
 @app.post("/api/reference-image/analyze", response_model=ImageAnalysis)

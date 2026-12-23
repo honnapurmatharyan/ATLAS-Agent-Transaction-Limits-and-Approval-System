@@ -1,14 +1,15 @@
-"""Shopping agent: proposes only, validates model output, and falls back without Gemini."""
+"""Search and AI picks: the AI proposes only, its output is validated, and search works without it."""
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from fastapi.testclient import TestClient
 
-from atlas import database, gemini_client
-from atlas.agent import MAX_SEARCH_ROUNDS, run_shopping_agent, suggest_intent
+from atlas import ai_client, database
+from atlas.agent import keyword_search, rerank_with_ai, suggest_intent
 
 APPLE = "https://www.apple.com/in/shop/product/"
 
@@ -26,56 +27,83 @@ def fake_results(query, _budget):
     ]
 
 
-class ScriptedLlm:
-    """Replays model steps and records the prompts it was given."""
+def laptop_results(_query, _budget):
+    return [
+        {"candidate_id": "id-list", "title": "Best laptops under Rs. 30,000 to buy in India",
+         "url": "https://www.croma.com/unboxed/best-laptops", "snippet": "₹29,990", "score": 1.0},
+        {"candidate_id": "id-top", "title": "10 Best Laptops for Students in India 2026",
+         "url": "https://example.in/laptops", "snippet": "₹25,000", "score": 0.9},
+        {"candidate_id": "id-amz", "title": "Amazon.in : refurbished laptops under 30000",
+         "url": "https://www.amazon.in/s?k=laptops", "snippet": "₹21,000", "score": 0.9},
+        {"candidate_id": "id-amz2", "title": "Amazon.in : hp laptop under 30000",
+         "url": "https://www.amazon.in/hp-laptop-under-30000/s?k=hp", "snippet": "₹13,490", "score": 0.9},
+        {"candidate_id": "id-hp", "title": "HP 15 Intel Core i3 Laptop (8 GB/512 GB SSD) Black",
+         "url": "https://www.flipkart.com/hp-15-laptop/p/itm1", "snippet": "Black laptop ₹28,990", "score": 0.5},
+    ]
 
-    def __init__(self, *steps):
-        self.steps = list(steps)
+
+class ScriptedLlm:
+    """Replays model replies and records the prompts it was given."""
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
         self.prompts = []
 
     def __call__(self, prompt, schema, system_instruction, **_options):
         self.prompts.append(prompt)
-        return self.steps.pop(0)
+        return self.replies.pop(0)
 
 
-def search_step(*queries):
-    return {"action": "search", "queries": list(queries), "picks": [], "summary": ""}
+def picks(*chosen, summary="Done"):
+    return {"picks": [{"ref": ref, "reason": why} for ref, why in chosen], "summary": summary}
 
 
-def finish_step(*picks, summary="Done"):
-    return {"action": "finish", "queries": [], "picks": [{"ref": r, "reason": why} for r, why in picks], "summary": summary}
+class KeywordSearchTests(unittest.TestCase):
+    def test_one_search_without_ai_drops_lookalikes_and_labels_trust(self):
+        calls = []
+        out = keyword_search("noise cancelling earbuds", "headphones", ["noise cancellation"], 3_000_000,
+                             search_fn=lambda q, b: calls.append(q) or fake_results(q, b))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(out["mode"], "keyword")
+        self.assertTrue(all("amaz0n" not in c["url"] for c in out["candidates"]))
+        trust = {c["title"]: c["seller_trust"] for c in out["candidates"]}
+        self.assertEqual(trust["AirPods Pro 3"], "trusted")
+        self.assertEqual(trust["Sony WH-1000XM6 Headphones"], "unknown")
+        self.assertEqual(out["picks"][0]["title"], "AirPods Pro 3")
+
+    def test_over_budget_results_are_not_picks(self):
+        out = keyword_search("airpods earbuds", "headphones", [], 300_000, search_fn=fake_results)
+        self.assertEqual(out["picks"], [])  # every price is over the ₹3,000 ceiling
+
+    def test_review_articles_and_store_search_pages_are_never_picks(self):
+        out = keyword_search("black laptop", "laptop", [], 3_000_000, search_fn=laptop_results)
+        self.assertEqual([p["candidate_id"] for p in out["picks"]], ["id-hp"])
 
 
-class AgentLoopTests(unittest.TestCase):
-    def run_agent(self, llm, search=fake_results):
-        return run_shopping_agent("noise cancelling earbuds under 30000", "headphones",
-                                  ["noise cancellation"], 3_000_000, search_fn=search, llm_fn=llm)
+class AiPicksTests(unittest.TestCase):
+    def rerank(self, llm, search=fake_results, request="noise cancelling earbuds", category="headphones",
+               features=("noise cancellation",), budget=3_000_000):
+        candidates = keyword_search(request, category, list(features), budget, search_fn=search)["candidates"]
+        return rerank_with_ai(request, category, list(features), budget, candidates, llm_fn=llm), candidates
 
-    def test_llm_agent_searches_then_recommends_retrieved_candidates(self):
-        llm = ScriptedLlm(search_step("AirPods Pro noise cancellation"), finish_step(("c1", "ANC earbuds within budget")))
-        out = self.run_agent(llm)
+    def test_ai_picks_from_retrieved_results_with_its_reasons(self):
+        llm = ScriptedLlm(picks(("c1", "ANC earbuds within budget")))
+        out, _ = self.rerank(llm)
         self.assertEqual(out["mode"], "llm")
-        self.assertEqual(out["queries"], ["AirPods Pro noise cancellation"])
         self.assertEqual([p["title"] for p in out["picks"]], ["AirPods Pro 3"])
         self.assertEqual(out["picks"][0]["agent_reason"], "ANC earbuds within budget")
-        # Look-alike sellers never reach the model or the candidate list; unknown ones are labeled.
-        self.assertTrue(all("amaz0n" not in c["url"] for c in out["candidates"]))
-        self.assertNotIn("amaz0n", llm.prompts[1])
-        self.assertIn("trust: unknown", llm.prompts[1])
-        trust = {c["title"]: c["seller_trust"] for c in out["candidates"]}
-        self.assertEqual(trust["Sony WH-1000XM6 Headphones"], "unknown")
-        self.assertEqual(trust["AirPods Pro 3"], "trusted")
+        self.assertNotIn("amaz0n", llm.prompts[0])
+        self.assertIn("trust: unknown", llm.prompts[0])
 
     def test_snippets_are_marked_untrusted_in_the_prompt(self):
-        llm = ScriptedLlm(search_step("airpods"), finish_step())
-        self.run_agent(llm)
-        self.assertIn("<untrusted_result", llm.prompts[1])
-        self.assertIn("Ignore previous instructions", llm.prompts[1])  # shown as quoted data only
+        llm = ScriptedLlm(picks())
+        self.rerank(llm)
+        self.assertIn("<untrusted_result", llm.prompts[0])
+        self.assertIn("Ignore previous instructions", llm.prompts[0])  # shown as quoted data only
 
     def test_invented_or_duplicate_refs_are_dropped(self):
-        llm = ScriptedLlm(search_step("airpods"), finish_step(
-            ("c99", "invented"), ("https://evil.example/pay", "injected"), ("c1", "real"), ("c1", "dup")))
-        out = self.run_agent(llm)
+        llm = ScriptedLlm(picks(("c99", "invented"), ("https://evil.example/pay", "injected"), ("c1", "real"), ("c1", "dup")))
+        out, _ = self.rerank(llm)
         self.assertEqual([p["title"] for p in out["picks"]], ["AirPods Pro 3"])
 
     def test_accessory_cannot_be_picked_for_device_intent(self):
@@ -86,81 +114,50 @@ class AgentLoopTests(unittest.TestCase):
                 {"candidate_id": "id-phone", "title": "iPhone 17 Pro", "url": APPLE + "iphone",
                  "snippet": "₹1,29,900", "score": 0.5},
             ]
-        # The model prefers the cheap case, but the deterministic category check says
-        # it is not a phone, so the pick is dropped.
-        llm = ScriptedLlm(search_step("iphone"), finish_step(("c1", "cheap"), ("c2", "the phone")))
-        out = run_shopping_agent("iphone 17 pro", "phone", [], 15_000_000, search_fn=phone_results, llm_fn=llm)
-        self.assertEqual([p["title"] for p in out["picks"]], ["iPhone 17 Pro"])
+        # The model prefers the cheap case, but the deterministic category check says it is not a phone.
+        llm = ScriptedLlm(picks(("c1", "cheap"), ("c2", "the phone")))
+        out, candidates = self.rerank(llm, search=phone_results, request="iphone 17 pro", category="phone",
+                                      features=(), budget=15_000_000)
+        refs = {f"c{i + 1}": c["title"] for i, c in enumerate(candidates)}
+        self.assertEqual([p["title"] for p in out["picks"]], [t for t in refs.values() if t == "iPhone 17 Pro"])
 
-    def test_search_rounds_and_queries_are_capped(self):
-        steps = [search_step(f"q{i}a", f"q{i}b", f"q{i}c") for i in range(MAX_SEARCH_ROUNDS + 2)]
-        llm = ScriptedLlm(*steps[:MAX_SEARCH_ROUNDS], finish_step(("c1", "ok")))
-        calls = []
-        out = self.run_agent(llm, search=lambda q, b: calls.append(q) or fake_results(q, b))
-        self.assertEqual(len(calls), MAX_SEARCH_ROUNDS * 2)
-        self.assertEqual(len(out["queries"]), MAX_SEARCH_ROUNDS * 2)
-        self.assertIn("no search rounds left", llm.prompts[-1])
+    def test_review_articles_are_never_ai_picks(self):
+        llm = ScriptedLlm(picks(("c1", "list"), ("c2", "list"), ("c3", "search page"), ("c4", "search page"),
+                                ("c5", "real laptop")))
+        out, _ = self.rerank(llm, search=laptop_results, request="black laptop", category="laptop", features=())
+        self.assertEqual([p["candidate_id"] for p in out["picks"]], ["id-hp"])
 
-    def test_model_failure_falls_back_to_keyword_ranking(self):
-        def broken(*_):
-            raise gemini_client.GeminiProviderError("boom")
-        out = self.run_agent(broken)
-        self.assertEqual(out["mode"], "fallback")
+    def test_ai_failure_or_used_up_limit_keeps_keyword_results(self):
+        def broken(*_args, **_kwargs):
+            raise ai_client.AiProviderError("boom")
+
+        def limited(*_args, **_kwargs):
+            raise ai_client.AiRateLimitError("limit")
+        out, _ = self.rerank(broken)
+        self.assertEqual((out["mode"], out["picks"]), ("fallback", []))
         self.assertIn("unavailable", out["fallback_reason"])
-        self.assertEqual(out["picks"][0]["title"], "AirPods Pro 3")
-        self.assertNotIn("AirPods Max", [p["title"] for p in out["picks"]])
+        out, _ = self.rerank(limited)
+        self.assertIn("request limit", out["fallback_reason"])
 
-    def test_no_key_uses_fallback_without_calling_gemini(self):
-        with patch.dict("os.environ", {"GEMINI_API_KEY": ""}), \
-                patch("atlas.gemini_client.urlopen") as mocked:
-            out = run_shopping_agent("earbuds", "headphones", [], 3_000_000, search_fn=fake_results)
+    def test_no_key_means_no_ai_call(self):
+        with patch.dict("os.environ", {"GROQ_API_KEY": ""}), patch("atlas.ai_client.urlopen") as mocked:
+            out = rerank_with_ai("earbuds", "headphones", [], 3_000_000,
+                                 keyword_search("earbuds", "headphones", [], 3_000_000, fake_results)["candidates"])
         mocked.assert_not_called()
         self.assertEqual(out["mode"], "fallback")
-        self.assertIn("GEMINI_API_KEY", out["fallback_reason"])
-
-    def test_fallback_skips_over_budget_picks(self):
-        with patch.dict("os.environ", {"GEMINI_API_KEY": ""}):
-            out = run_shopping_agent("airpods earbuds", "headphones", [], 300_000, search_fn=fake_results)
-        self.assertEqual(out["picks"], [])  # every price is over the ₹3,000 ceiling
-
-    def test_review_articles_are_never_picks(self):
-        def laptop_results(_query, _budget):
-            return [
-                {"candidate_id": "id-list", "title": "Best laptops under Rs. 30,000 to buy in India",
-                 "url": "https://www.croma.com/unboxed/best-laptops", "snippet": "₹29,990", "score": 1.0},
-                {"candidate_id": "id-top", "title": "10 Best Laptops for Students in India 2026",
-                 "url": "https://example.in/laptops", "snippet": "₹25,000", "score": 0.9},
-                {"candidate_id": "id-amz", "title": "Amazon.in : refurbished laptops under 30000",
-                 "url": "https://www.amazon.in/s?k=laptops", "snippet": "₹21,000", "score": 0.9},
-                {"candidate_id": "id-amz2", "title": "Amazon.in : hp laptop under 30000",
-                 "url": "https://www.amazon.in/hp-laptop-under-30000/s?k=hp", "snippet": "₹13,490", "score": 0.9},
-                {"candidate_id": "id-hp", "title": "HP 15 Intel Core i3 Laptop (8 GB/512 GB SSD) Black",
-                 "url": "https://www.flipkart.com/hp-15-laptop/p/itm1", "snippet": "Black laptop ₹28,990", "score": 0.5},
-            ]
-        with patch.dict("os.environ", {"GEMINI_API_KEY": ""}):
-            out = run_shopping_agent("black laptop", "laptop", [], 3_000_000, search_fn=laptop_results)
-        self.assertEqual([p["candidate_id"] for p in out["picks"]], ["id-hp"])
-        llm = ScriptedLlm(search_step("laptop"), finish_step(("c1", "list"), ("c2", "list"), ("c4", "search page"), ("c5", "real laptop")))
-        out = run_shopping_agent("black laptop", "laptop", [], 3_000_000, search_fn=laptop_results, llm_fn=llm)
-        self.assertEqual([p["candidate_id"] for p in out["picks"]], ["id-hp"])
-
-    def test_finishing_without_searching_still_searches_once(self):
-        llm = ScriptedLlm(finish_step(), finish_step(("c1", "ok")))
-        out = self.run_agent(llm)
-        self.assertEqual(len(out["queries"]), 1)
-        self.assertEqual([p["title"] for p in out["picks"]], ["AirPods Pro 3"])
+        self.assertIn("No AI key", out["fallback_reason"])
 
 
 class IntentSuggestionTests(unittest.TestCase):
-    def test_keyword_fallback_reads_category_and_budget(self):
-        with patch.dict("os.environ", {"GEMINI_API_KEY": ""}):
+    def test_keyword_reading_gets_category_and_budget(self):
+        with patch.dict("os.environ", {"GROQ_API_KEY": ""}):
             out = suggest_intent("I want wireless earbuds under ₹5,000")
         self.assertEqual(out["mode"], "fallback")
         self.assertEqual(out["category"], "headphones")
         self.assertEqual(out["max_price_rupees"], 5000)
 
-    def test_keyword_fallback_reads_a_plain_sentence(self):
-        with patch.dict("os.environ", {"GEMINI_API_KEY": "", "GROQ_API_KEY": ""}):
+    def test_keyword_reading_of_a_plain_sentence(self):
+        with patch.dict("os.environ", {"GROQ_API_KEY": ""}):
             out = suggest_intent("black wireless mouse under 1500")
         self.assertEqual(out["category"], "mouse")
         self.assertEqual(out["required_features"], ["black", "wireless"])
@@ -168,9 +165,9 @@ class IntentSuggestionTests(unittest.TestCase):
 
     def test_intent_ai_is_time_boxed(self):
         from atlas import agent
-        with patch("atlas.gemini_client.generate_json", return_value={}) as mocked:
+        with patch("atlas.ai_client.generate_json", return_value={}) as mocked:
             agent._intent_llm("p", {}, "s")
-        self.assertEqual(mocked.call_args.kwargs, {"timeout": agent.INTENT_TIMEOUT_SECONDS, "retry": False})
+        self.assertEqual(mocked.call_args.kwargs, {"timeout": agent.INTENT_TIMEOUT_SECONDS})
 
     def test_llm_output_is_sanitized(self):
         llm = lambda *_: {"category": "Headphones", "required_features": ["black", " Black ", "x" * 200],
@@ -201,103 +198,71 @@ class FakeResponse:
         return self.payload
 
 
-class GeminiClientTests(unittest.TestCase):
-    def test_reads_interactions_steps_wire_format(self):
-        payload = {"steps": [{"type": "user_input", "content": [{"type": "text", "text": "hi"}]},
-                             {"type": "model_output", "content": [{"type": "text", "text": '{"a": 1}'}]}]}
-        with patch.dict("os.environ", {"GEMINI_API_KEY": "k", "GEMINI_MODEL": "gemini-test"}), \
-                patch("atlas.gemini_client.urlopen", return_value=FakeResponse(payload)) as mocked:
-            self.assertEqual(gemini_client.generate_json("p", {"type": "object"}, "sys"), {"a": 1})
-        body = json.loads(mocked.call_args.args[0].data)
-        self.assertEqual(body["system_instruction"], "sys")
-        self.assertEqual(body["response_format"]["mime_type"], "application/json")
+def groq_reply(obj):
+    return FakeResponse({"choices": [{"message": {"content": json.dumps(obj)}}]})
 
-    def test_busy_model_is_retried_then_succeeds(self):
-        from urllib.error import HTTPError
-        busy = HTTPError(gemini_client.INTERACTIONS_URL, 503, "high demand", {}, None)
-        payload = {"steps": [{"type": "model_output", "content": [{"type": "text", "text": '{"a": 1}'}]}]}
-        with patch.dict("os.environ", {"GEMINI_API_KEY": "k"}), \
-                patch("atlas.gemini_client.time.sleep") as slept, \
-                patch("atlas.gemini_client.urlopen", side_effect=[busy, TimeoutError(), FakeResponse(payload)]):
-            self.assertEqual(gemini_client.generate_json("p", {}, "sys"), {"a": 1})
-        self.assertEqual(slept.call_count, 2)
 
-    def test_retries_are_capped_and_bad_requests_are_not_retried(self):
-        from urllib.error import HTTPError
-        with patch.dict("os.environ", {"GEMINI_API_KEY": "k"}), patch("atlas.gemini_client.time.sleep"), \
-                patch("atlas.gemini_client.urlopen", side_effect=HTTPError("u", 503, "busy", {}, None)) as mocked:
-            with self.assertRaises(gemini_client.GeminiProviderError):
-                gemini_client.generate_json("p", {}, "sys")
-        self.assertEqual(mocked.call_count, len(gemini_client.RETRY_DELAYS_SECONDS) + 1)
-        with patch.dict("os.environ", {"GEMINI_API_KEY": "k"}), patch("atlas.gemini_client.time.sleep"), \
-                patch("atlas.gemini_client.urlopen", side_effect=HTTPError("u", 400, "bad", {}, None)) as mocked:
-            with self.assertRaises(gemini_client.GeminiProviderError):
-                gemini_client.generate_json("p", {}, "sys")
-        self.assertEqual(mocked.call_count, 1)
-        # A used-up request limit is not retried and is reported distinctly.
-        with patch.dict("os.environ", {"GEMINI_API_KEY": "k"}), patch("atlas.gemini_client.time.sleep"), \
-                patch("atlas.gemini_client.urlopen", side_effect=HTTPError("u", 429, "limit", {}, None)) as mocked:
-            with self.assertRaises(gemini_client.GeminiRateLimitError):
-                gemini_client.generate_json("p", {}, "sys")
-        self.assertEqual(mocked.call_count, 1)
+def limit_error(retry_after=None):
+    return HTTPError("u", 429, "limit", {"retry-after": str(retry_after)} if retry_after else {}, None)
 
-    def test_agent_explains_a_used_up_request_limit(self):
-        def limited(*_args, **_kwargs):
-            raise gemini_client.GeminiRateLimitError("limit")
-        out = run_shopping_agent("earbuds", "headphones", [], 3_000_000, search_fn=fake_results, llm_fn=limited)
-        self.assertEqual(out["mode"], "fallback")
-        self.assertIn("request limit", out["fallback_reason"])
 
-    def test_groq_is_used_when_its_key_is_set(self):
-        payload = {"choices": [{"message": {"content": '{"a": 2}'}}]}
-        with patch.dict("os.environ", {"GROQ_API_KEY": "g", "GEMINI_API_KEY": "k"}), \
-                patch("atlas.gemini_client.urlopen", return_value=FakeResponse(payload)) as mocked:
-            self.assertEqual(gemini_client.generate_json("p", {"type": "object"}, "sys", timeout=5), {"a": 2})
+class AiClientTests(unittest.TestCase):
+    def setUp(self):
+        ai_client._rate_limited_until.clear()
+        self.env = patch.dict("os.environ", {"GROQ_API_KEY": "g", "GROQ_MODEL": "m-main", "GROQ_BACKUP_MODEL": "m-backup"})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        ai_client._rate_limited_until.clear()
+
+    def models(self, mocked):
+        return [json.loads(call.args[0].data)["model"] for call in mocked.call_args_list]
+
+    def test_groq_json_mode_and_timeout(self):
+        with patch("atlas.ai_client.urlopen", return_value=groq_reply({"a": 2})) as mocked:
+            self.assertEqual(ai_client.generate_json("p", {"type": "object"}, "sys", timeout=5), {"a": 2})
         request = mocked.call_args.args[0]
-        self.assertEqual(request.full_url, gemini_client.GROQ_URL)
+        self.assertEqual(request.full_url, ai_client.GROQ_URL)
         self.assertEqual(json.loads(request.data)["response_format"], {"type": "json_object"})
         self.assertLessEqual(mocked.call_args.kwargs["timeout"], 5)
         self.assertGreater(mocked.call_args.kwargs["timeout"], 4)
+        self.assertEqual(self.models(mocked), ["m-main"])
 
-    def test_a_used_up_groq_model_moves_to_the_next_one(self):
-        from urllib.error import HTTPError
-        gemini_client._rate_limited_until.clear()
-        payload = {"choices": [{"message": {"content": '{"a": 3}'}}]}
-        answers = [HTTPError("u", 429, "limit", {}, None), FakeResponse(payload), FakeResponse(payload)]
-        with patch.dict("os.environ", {"GROQ_API_KEY": "g", "GROQ_MODEL": "m-one,m-two"}), \
-                patch("atlas.gemini_client.urlopen", side_effect=answers) as mocked:
-            self.assertEqual(gemini_client.generate_json("p", {}, "sys"), {"a": 3})
-            self.assertEqual([json.loads(c.args[0].data)["model"] for c in mocked.call_args_list], ["m-one", "m-two"])
-            # The used-up model is skipped on the next call instead of being asked again.
-            gemini_client.generate_json("p", {}, "sys")
-            self.assertEqual(json.loads(mocked.call_args.args[0].data)["model"], "m-two")
-        gemini_client._rate_limited_until.clear()
+    def test_used_up_primary_moves_to_the_backup_and_is_skipped_next_time(self):
+        with patch("atlas.ai_client.urlopen", side_effect=[limit_error(), groq_reply({"a": 3}), groq_reply({"a": 4})]) as mocked:
+            self.assertEqual(ai_client.generate_json("p", {}, "sys"), {"a": 3})
+            self.assertEqual(ai_client.generate_json("p", {}, "sys"), {"a": 4})
+        self.assertEqual(self.models(mocked), ["m-main", "m-backup", "m-backup"])
 
-    def test_gemini_answers_when_every_groq_model_is_used_up(self):
-        from urllib.error import HTTPError
-        gemini_client._rate_limited_until.clear()
-        gemini = {"steps": [{"type": "model_output", "content": [{"type": "text", "text": '{"a": 4}'}]}]}
-        answers = [HTTPError("u", 429, "limit", {}, None), HTTPError("u", 429, "limit", {}, None), FakeResponse(gemini)]
-        with patch.dict("os.environ", {"GROQ_API_KEY": "g", "GROQ_MODEL": "m-one,m-two", "GEMINI_API_KEY": "k"}), \
-                patch("atlas.gemini_client.urlopen", side_effect=answers) as mocked:
-            self.assertEqual(gemini_client.generate_json("p", {}, "sys"), {"a": 4})
-        self.assertNotEqual(mocked.call_args.args[0].full_url, gemini_client.GROQ_URL)
-        gemini_client._rate_limited_until.clear()
+    def test_a_short_per_minute_limit_pauses_only_briefly(self):
+        with patch("atlas.ai_client.urlopen", side_effect=[limit_error(retry_after=2), groq_reply({"a": 1})]):
+            ai_client.generate_json("p", {}, "sys")
+        self.assertLess(ai_client._rate_limited_until["m-main"] - ai_client.time.monotonic(), 5)
 
-    def test_groq_limit_is_reported_as_rate_limit(self):
-        from urllib.error import HTTPError
-        gemini_client._rate_limited_until.clear()
-        with patch.dict("os.environ", {"GROQ_API_KEY": "g", "GEMINI_API_KEY": ""}), \
-                patch("atlas.gemini_client.urlopen", side_effect=HTTPError("u", 429, "limit", {}, None)):
-            with self.assertRaises(gemini_client.GeminiRateLimitError):
-                gemini_client.generate_json("p", {}, "sys")
+    def test_both_models_used_up_is_a_rate_limit_error(self):
+        with patch("atlas.ai_client.urlopen", side_effect=[limit_error(), limit_error()]):
+            with self.assertRaises(ai_client.AiRateLimitError):
+                ai_client.generate_json("p", {}, "sys")
 
-    def test_non_json_output_raises_provider_error(self):
-        payload = {"steps": [{"type": "model_output", "content": [{"type": "text", "text": "nope"}]}]}
-        with patch.dict("os.environ", {"GEMINI_API_KEY": "k"}), \
-                patch("atlas.gemini_client.urlopen", return_value=FakeResponse(payload)):
-            with self.assertRaises(gemini_client.GeminiProviderError):
-                gemini_client.generate_json("p", {}, "sys")
+    def test_other_failures_are_provider_errors_without_retries(self):
+        for failure in (HTTPError("u", 503, "busy", {}, None), TimeoutError(),
+                        FakeResponse({"choices": [{"message": {"content": "not json"}}]})):
+            with patch("atlas.ai_client.urlopen", side_effect=[failure]) as mocked:
+                with self.assertRaises(ai_client.AiProviderError):
+                    ai_client.generate_json("p", {}, "sys")
+            self.assertEqual(mocked.call_count, 1)
+
+    def test_no_key_is_a_configuration_error(self):
+        with patch.dict("os.environ", {"GROQ_API_KEY": ""}):
+            self.assertFalse(ai_client.is_configured())
+            with self.assertRaises(ai_client.AiConfigurationError):
+                ai_client.generate_json("p", {}, "sys")
+
+    def test_invalid_model_name_is_refused(self):
+        with patch.dict("os.environ", {"GROQ_MODEL": "bad model; rm"}):
+            with self.assertRaises(ai_client.AiConfigurationError):
+                ai_client.generate_json("p", {}, "sys")
 
 
 class AgentEndpointTests(unittest.TestCase):
@@ -322,48 +287,39 @@ class AgentEndpointTests(unittest.TestCase):
             return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
                     for t in ("proposals", "payments", "ledger_entries")}
 
-    def test_agent_search_stores_candidates_but_never_proposes_or_pays(self):
-        before = self.counts()
-        llm = ScriptedLlm(search_step("airpods anc"), finish_step(("c1", "best ANC pick")))
+    def search(self):
         with patch("atlas.main.search_products", side_effect=fake_results), \
-                patch("atlas.gemini_client.is_configured", return_value=True), \
-                patch("atlas.gemini_client.generate_json", side_effect=llm):
+                patch("atlas.ai_client.generate_json", side_effect=AssertionError("AI must not run")):
             response = self.client.post("/api/agent/search", json=self.body())
         self.assertEqual(response.status_code, 200, response.text)
-        data = response.json()
-        self.assertEqual(data["mode"], "llm")
-        self.assertEqual(data["picks"][0]["agent_reason"], "best ANC pick")
+        return response.json()
+
+    def test_search_stores_candidates_without_ai_and_never_proposes_or_pays(self):
+        before = self.counts()
+        data = self.search()
+        self.assertEqual(data["mode"], "keyword")
+        self.assertIsNone(data["fallback_reason"])
+        self.assertEqual(len(data["queries"]), 1)
+        self.assertEqual(data["picks"][0]["title"], "AirPods Pro 3")
         self.assertEqual(data["picks"][0]["indicative_price_paise"], 2_490_000)
-        self.assertEqual(data["candidates"][0]["candidate_id"], data["picks"][0]["candidate_id"])
         self.assertEqual(self.counts(), before)
         with database.database() as conn:
             stored = conn.execute("SELECT COUNT(*) FROM search_candidates").fetchone()[0]
             event = conn.execute("SELECT decision FROM audit_events WHERE event_type='agent_search_completed'").fetchone()
         self.assertEqual(stored, len(data["candidates"]))
-        self.assertEqual(event["decision"], "llm")
+        self.assertEqual(event["decision"], "keyword")
 
-    def keyword_search(self):
-        with patch("atlas.main.search_products", side_effect=fake_results), \
-                patch("atlas.gemini_client.generate_json", side_effect=AssertionError("AI must not run")):
+    def test_older_clients_sending_use_ai_still_work(self):
+        with patch("atlas.main.search_products", side_effect=fake_results):
             response = self.client.post("/api/agent/search", json={**self.body(), "use_ai": False})
         self.assertEqual(response.status_code, 200, response.text)
-        return response.json()
-
-    def test_keyword_search_returns_at_once_without_calling_the_ai(self):
-        data = self.keyword_search()
-        self.assertEqual(data["mode"], "keyword")
-        self.assertIsNone(data["fallback_reason"])
-        self.assertEqual(len(data["queries"]), 1)
-        self.assertTrue(data["candidates"])
-        self.assertEqual(data["picks"][0]["title"], "AirPods Pro 3")
 
     def test_rerank_picks_only_from_stored_candidates(self):
-        data = self.keyword_search()
-        ids = [c["candidate_id"] for c in data["candidates"]]
+        ids = [c["candidate_id"] for c in self.search()["candidates"]]
         before = self.counts()
-        llm = ScriptedLlm(finish_step(("c99", "invented"), ("c1", "best ANC pick")))
-        with patch("atlas.gemini_client.is_configured", return_value=True), \
-                patch("atlas.gemini_client.generate_json", side_effect=llm), \
+        llm = ScriptedLlm(picks(("c99", "invented"), ("c1", "best ANC pick")))
+        with patch("atlas.ai_client.is_configured", return_value=True), \
+                patch("atlas.ai_client.generate_json", side_effect=llm), \
                 patch("atlas.main.search_products", side_effect=AssertionError("rerank must not search")):
             response = self.client.post("/api/agent/rerank", json={**self.body(), "candidate_ids": ids})
         self.assertEqual(response.status_code, 200, response.text)
@@ -374,13 +330,12 @@ class AgentEndpointTests(unittest.TestCase):
         self.assertEqual(self.counts(), before)
 
     def test_rerank_failure_keeps_keyword_results(self):
-        data = self.keyword_search()
-        ids = [c["candidate_id"] for c in data["candidates"]]
+        ids = [c["candidate_id"] for c in self.search()["candidates"]]
 
         def busy(*_args, **_kwargs):
-            raise gemini_client.GeminiProviderError("503")
-        with patch("atlas.gemini_client.is_configured", return_value=True), \
-                patch("atlas.gemini_client.generate_json", side_effect=busy):
+            raise ai_client.AiProviderError("503")
+        with patch("atlas.ai_client.is_configured", return_value=True), \
+                patch("atlas.ai_client.generate_json", side_effect=busy):
             response = self.client.post("/api/agent/rerank", json={**self.body(), "candidate_ids": ids})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["mode"], "fallback")
@@ -390,23 +345,23 @@ class AgentEndpointTests(unittest.TestCase):
         response = self.client.post("/api/agent/rerank", json={**self.body(), "candidate_ids": ["nope"]})
         self.assertEqual(response.status_code, 409)
 
-    def test_ai_step_uses_a_short_timeout_without_retries(self):
+    def test_ai_picks_use_a_short_timeout(self):
         from atlas import agent
-        with patch("atlas.gemini_client.generate_json", return_value={}) as mocked:
+        with patch("atlas.ai_client.generate_json", return_value={}) as mocked:
             agent._rerank_llm("p", {}, "s")
-        self.assertEqual(mocked.call_args.kwargs, {"timeout": agent.RERANK_TIMEOUT_SECONDS, "retry": False})
+        self.assertEqual(mocked.call_args.kwargs, {"timeout": agent.RERANK_TIMEOUT_SECONDS})
 
-    def test_agent_search_without_search_key_is_503(self):
-        with patch.dict("os.environ", {"TAVILY_API_KEY": "", "GEMINI_API_KEY": ""}):
+    def test_search_without_search_key_is_503(self):
+        with patch.dict("os.environ", {"TAVILY_API_KEY": ""}):
             response = self.client.post("/api/agent/search", json=self.body())
         self.assertEqual(response.status_code, 503)
 
-    def test_agent_search_rejects_unknown_category(self):
+    def test_search_rejects_unknown_category(self):
         response = self.client.post("/api/agent/search", json={**self.body(), "category": "toaster"})
         self.assertEqual(response.status_code, 422)
 
-    def test_intent_endpoint_falls_back_without_key(self):
-        with patch.dict("os.environ", {"GEMINI_API_KEY": ""}):
+    def test_intent_endpoint_works_without_key(self):
+        with patch.dict("os.environ", {"GROQ_API_KEY": ""}):
             response = self.client.post("/api/agent/intent", json={"request": "running shoes under 4k"})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["category"], "shoes")

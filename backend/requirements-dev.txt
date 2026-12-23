@@ -1,2 +1,3 @@
-pytest>=8
+# Test-only dependency: FastAPI's TestClient needs httpx. Run tests with:
+#   python -m unittest discover -s tests
 httpx>=0.27

@@ -31,7 +31,6 @@ from .seller_trust import assess_url, seller_tier, TRUSTED_HOSTS
 # on every machine that loads the unpacked extension. Override only if you change that key.
 DEFAULT_EXTENSION_ID = "kmbbfpjlcdkcaeanicfcbnmigechhfjd"
 CAPTURE_TTL = timedelta(minutes=30)
-EXTENSION_HEADER = "x-atlas-extension"
 
 
 def extension_origin() -> str:
