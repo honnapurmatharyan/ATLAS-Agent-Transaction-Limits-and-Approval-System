@@ -29,16 +29,36 @@ def extract_indicative_inr_paise(text: str) -> int | None:
 _OWN_PRICE = (
     re.compile(r"\d\.\d\s*\|\s*[\d,]+\s+(?:\S{0,2}\d{1,2}%\s+)?(?:₹?[\d,]+\s+)?(₹[\d,]+)"),
     re.compile(r"(₹[\d,]+)(?:\s+\+₹\d+[^₹]{0,40})?\s+Buy at ₹"),
-    re.compile(r"(₹[\d,.]+)\s+Product Info\b"),  # Reliance Digital
 )
 
 
-def own_price_paise(page_text: str) -> int | None:
+# The other stores' own price blocks, as their product pages read today.
+_STORE_PRICE = {
+    "reliancedigital.in": (re.compile(r"Deal Price\s*(₹[\d,.]+)"), re.compile(r"(₹[\d,.]+)\s+(?:Product Info\b|MRP\s*₹)")),
+    "tatacliq.com": (re.compile(r"#{2,5}\s*(₹[\d,.]+)\s+(?:MRP|Inclusive of all taxes)"),),
+    "myntra.com": (re.compile(r"Selling Price\W*(Rs\.\s*[\d,]+)"),),
+    "jiomart.com": (re.compile(r"(₹[\d,.]+)\s+\d{1,2}% Off\s+M\.R\.P"),),
+    "ajio.com": (re.compile(r"Online in India at (Rs\.\s*[\d,]+)"),),
+    "gonoise.com": (re.compile(r"#{1,6}\s*(₹[\d,.]+)\s+~{0,2}₹[\d,.]+~{0,2}\s+(?:\d{1,2}% off\s+)?\(MRP"),),
+    "meesho.com": (re.compile(r"#{2,5}\s*(₹[\d,.]+)\s+#*\s*Select Size"),),
+}
+
+
+def _on_store(host: str, store: str) -> bool:
+    return host == store or host.endswith("." + store)
+
+
+def own_price_paise(url: str, page_text: str) -> int | None:
     """The product's own listed price, or None when it cannot be told apart from other prices on the page."""
-    for pattern in _OWN_PRICE:
+    host = (urlsplit(url).hostname or "").casefold()
+    if _on_store(host, "flipkart.com"):
+        patterns = _OWN_PRICE
+    else:
+        patterns = next((found for store, found in _STORE_PRICE.items() if _on_store(host, store)), ())
+    for pattern in patterns:
         match = pattern.search(page_text)
         if match:
-            return extract_indicative_inr_paise(match.group(1))
+            return extract_indicative_inr_paise(match.group(1).rstrip(".,"))
     return None
 
 
@@ -49,6 +69,6 @@ def listing_price_paise(url: str, snippet: str, title: str = "") -> int | None:
     product's: use the product's own price block or nothing. Elsewhere use the first INR amount.
     """
     host = (urlsplit(url).hostname or "").casefold()
-    if host == "flipkart.com" or host.endswith(".flipkart.com"):
-        return own_price_paise(snippet)
+    if _on_store(host, "flipkart.com"):
+        return own_price_paise(url, snippet)
     return extract_indicative_inr_paise(snippet) or extract_indicative_inr_paise(title)

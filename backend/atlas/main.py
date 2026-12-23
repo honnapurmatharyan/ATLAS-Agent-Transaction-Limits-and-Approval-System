@@ -141,10 +141,10 @@ def browse_covers() -> list[dict]:
 
 
 @app.get("/api/browse/{category}", response_model=BrowseCategory)
-def browse_category(category: str, background: BackgroundTasks) -> dict:
+def browse_category(category: str, background: BackgroundTasks, saved_only: bool = False) -> dict:
     """Products for one category, from saved trusted-store results. Only the first visit ever waits on a search."""
     try:
-        result, needs_refresh = browse(category)
+        result, needs_refresh = browse(category, saved_only)
     except UnknownCategoryError as exc:
         raise HTTPException(status_code=404, detail="ATLAS has no such category.") from exc
     except RuntimeError as exc:

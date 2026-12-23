@@ -439,6 +439,6 @@ export default function App() {
     <section className="ledger-panel"><div className="panel-head"><span className="step">04</span><div><h2>Simulated payment ledger</h2><p>Fake-money reserve, debit, merchant credit, and release entries.</p></div></div>{ledger.length === 0 ? <p className="empty-ledger">Ledger entries appear when you create a simulated mandate or approve a purchase.</p> : <div className="ledger-list">{ledger.slice(0, 6).map(entry => <div className="ledger-row" key={entry.entry_id}><span><b>{entry.entry_type.replaceAll('_', ' ')}</b><small>{entry.owner_name} · {new Date(entry.created_at).toLocaleString()}</small></span><strong className={entry.balance_delta_paise < 0 ? 'ledger-out' : 'ledger-in'}>{ledgerAmount(entry)}</strong></div>)}</div>}</section>
     </>}
     {payView && <AtlasPay view={payView} wallet={wallet.find(a => a.account_type === 'customer')} ledger={ledger} mandate={mandate} onClose={() => setPayView(null)} onApproveMandate={createMandate} onPay={review} onRevoke={revokeMandate} />}
-    <footer><span>ATLAS IS A STUDENT SECURITY TESTBED</span><span>Simulated UPI-like rail · Fake funds only · No NPCI connection</span></footer>
+    {!browsing && <footer><span>ATLAS IS A STUDENT SECURITY TESTBED</span><span>Simulated UPI-like rail · Fake funds only · No NPCI connection</span></footer>}
   </main>
 }

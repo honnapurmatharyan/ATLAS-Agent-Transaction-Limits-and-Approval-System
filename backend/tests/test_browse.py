@@ -14,8 +14,12 @@ FLIPKART = "https://www.flipkart.com/"
 PHOTO = "https://rukminim2.flixcart.com/image/300/300/xif0q/mouse/a.jpeg?q=70"
 
 
-def mouse_results(query, _budget, trusted_only=False):
-    assert trusted_only
+SEARCHES = len(browse.BROWSE_SEARCHES["mouse"])
+
+
+def mouse_results(query, _budget, store=None):
+    if store != "flipkart.com":
+        return []
     return [
         {"candidate_id": "1", "title": "Logitech M331 Wireless Mouse - Buy Logitech M331 Online at Best Price", "score": 0.9,
          "url": FLIPKART + "logitech-m331/p/itm1", "snippet": "Other Mouse ₹999 AD Logitech M331 4.3 | 6,052 42% 2,195 ₹1,295 Buy at ₹1,200", "images": ["https://evil.example/x.png", PHOTO]},
@@ -72,11 +76,57 @@ class BrowseTests(unittest.TestCase):
         self.assertNotIn("candidate_id", items[0])
 
     def test_a_price_is_shown_only_when_it_is_the_products_own(self):
-        self.assertEqual(browse.own_price_paise("4.3 | 411 ₹3,795 Buy at ₹3,415"), 379_500)
-        self.assertEqual(browse.own_price_paise("Vyb 5G ₹15,082 +₹129 Protect Promise Fee Buy at ₹14,327"), 1_508_200)
-        self.assertIsNone(browse.own_price_paise("PUMA Glidepacer 55% 8,999 ₹4,050 AD BROOKS ₹16,498 AD"))
-        self.assertEqual(browse.own_price_paise("Logitech M221 Mouse, Blue\n\n₹862.00\n\nProduct Info"), 86_200)
-        self.assertIsNone(browse.own_price_paise("Bank offers ₹1,095 off"))
+        self.assertEqual(browse.own_price_paise(FLIPKART, "4.3 | 411 ₹3,795 Buy at ₹3,415"), 379_500)
+        self.assertEqual(browse.own_price_paise(FLIPKART, "Vyb 5G ₹15,082 +₹129 Protect Promise Fee Buy at ₹14,327"), 1_508_200)
+        self.assertIsNone(browse.own_price_paise(FLIPKART, "PUMA Glidepacer 55% 8,999 ₹4,050 AD BROOKS ₹16,498 AD"))
+        self.assertEqual(browse.own_price_paise("https://www.reliancedigital.in/product/m221", "Logitech M221 Mouse, Blue\n\n₹862.00\n\nProduct Info"), 86_200)
+        self.assertIsNone(browse.own_price_paise(FLIPKART, "Bank offers ₹1,095 off"))
+
+    def test_each_store_is_read_from_its_own_price_block(self):
+        cases = {
+            "https://www.tatacliq.com/x/p-mp1": ("## Titan\n\n### ₹3413\n\nMRP: ₹5250\n\nInclusive", 341_300),
+            "https://www.myntra.com/b/s/x/1/buy": ("Maximum Retail PriceRs. 2349\n\nDiscount70% OFF\n\n**Selling Price**Rs. 699\n", 69_900),
+            "https://www.jiomart.com/p/x/1": ("(Black)\n\n131\n\n₹1,099.00\n56% Off\n\nM.R.P:\n₹2,499.00", 109_900),
+            "https://www.reliancedigital.in/product/x": ("Deal Price ₹78,490.00\n\nOffer Price₹82,995.00\n\nMRP ₹1,15,890.00", 7_849_000),
+            "https://www.gonoise.com/products/x": ("## ₹1,499\n\n₹5,999\n\n75% off\n\n(MRP Inclusive", 149_900),
+            "https://www.ajio.com/x/p/1": ("Online in India at Rs. 9,999. Shop for more", 999_900),
+        }
+        for url, (text, paise) in cases.items():
+            self.assertEqual(browse.own_price_paise(url, text), paise, url)
+        # Amazon pages list related products' prices, so none is trusted there.
+        self.assertIsNone(browse.own_price_paise("https://www.amazon.in/dp/B0", "-46% ₹1,399.00₹1,399.00 M.R.P: ₹2,599.00"))
+        self.assertIsNone(browse.own_price_paise("https://notmyntra.com/1/buy", "Selling Price Rs. 1"))
+
+    def test_photos_adverts_accessories_and_address_titles(self):
+        amazon = "https://m.media-amazon.com/images/I/"
+        self.assertEqual(browse._product_image([amazon + "51advert._SL75_.jpg", amazon + "41badge.jpg", amazon + "31own._SS40_.jpg"]),
+                         amazon + "31own._SL400_.jpg")
+        self.assertIsNone(browse._product_image([amazon + "51advert._SL75_.jpg"]))
+        self.assertIsNone(browse._product_image(["https://img.tatacliq.com.evil.example/images/i1/437Wx649H/a.jpg"]))
+        photo = "https://cdn1.jiomartjcp.com/v2/catalog-cloud/ccprod/original/products/a.jpg"
+        def page(number, title, text=""):
+            return {"title": title, "url": f"https://www.jiomart.com/p/electronics/x/{number}", "snippet": "Mouse",
+                    "score": 1, "images": [photo.replace("a.jpg", f"{number}.jpg")], "page_text": text}
+        address = "https://www.jiomart.com/p/electronics/x/3"
+        items = browse._to_items([page(1, "Logitech M221 Wireless Mouse"), page(2, "Leather case for Logitech Wireless Mouse"),
+                                  page(3, address, "# HP 150 Wired Mouse\n"), page(4, address, "no heading")], "mouse")
+        self.assertEqual({i["name"] for i in items}, {"Logitech M221 Wireless Mouse", "HP 150 Wired Mouse"})
+
+    def test_a_mostly_failed_refresh_keeps_the_fuller_list(self):
+        fuller = [{"item_id": str(n), "name": f"Mouse {n}", "title": "Mouse", "url": f"https://www.flipkart.com/m/p/itm{n}", "snippet": "",
+                   "seller": "Flipkart", "image_url": None, "indicative_price_paise": 100} for n in range(50)]
+        with browse.database() as conn:
+            conn.execute("INSERT OR REPLACE INTO browse_cache(category,items_json,fetched_at) VALUES ('mouse',?,'2020-01-01T00:00:00+00:00')",
+                         (browse.json_dump(fuller),))
+            conn.commit()
+        with patch("atlas.browse.search_products", side_effect=mouse_results):
+            browse.refresh("mouse")
+        self.assertEqual(len(browse._saved("mouse")[0]), 50)
+
+    def test_scrolling_into_an_unsaved_category_never_searches(self):
+        with patch("atlas.browse.search_products", side_effect=AssertionError("must not search")):
+            response = self.client.get("/api/browse/mouse?saved_only=true")
+        self.assertEqual((response.status_code, response.json()["items"]), (200, []))
 
     def test_phone_lines_are_phones_but_their_accessories_are_not(self):
         from atlas.categories import infer_category
@@ -86,7 +136,7 @@ class BrowseTests(unittest.TestCase):
             self.assertNotEqual(infer_category(title), "phone", title)
 
     def test_the_second_visit_costs_no_search(self):
-        self.assertEqual(self.open()[1], 2)
+        self.assertEqual(self.open()[1], SEARCHES)
         response, searches = self.open()
         self.assertEqual((searches, len(response.json()["items"])), (0, 1))
 
@@ -106,7 +156,7 @@ class BrowseTests(unittest.TestCase):
         def limit(*_args, **_kwargs):
             raise RuntimeError("limit used up")
         response, searches = self.open(search=limit)
-        self.assertEqual((response.status_code, searches, len(response.json()["items"])), (200, 2, 1))
+        self.assertEqual((response.status_code, searches, len(response.json()["items"])), (200, SEARCHES, 1))
         self.assertEqual(self.open(search=limit)[1], 0)  # waits before trying again
         browse._retry_at.clear()
         self.open()
@@ -170,10 +220,13 @@ class BrowseTests(unittest.TestCase):
             def __exit__(self, *_): return False
             def read(self, _limit): return b'{"results": []}'
         with patch.dict("os.environ", {"TAVILY_API_KEY": "k"}), patch("atlas.web_search.urlopen", return_value=Reply()) as mocked:
-            web_search.search_products("mouse", 0, trusted_only=True)
+            web_search.search_products("mouse", 0, store="croma.com")
             web_search.search_products("mouse", 100)
         browsing, normal = (json.loads(c.args[0].data) for c in mocked.call_args_list)
         self.assertNotIn("include_domains_mode", browsing)
+        self.assertEqual(browsing["include_domains"], ["croma.com"])
+        with patch.dict("os.environ", {"TAVILY_API_KEY": "k"}), self.assertRaises(ValueError):
+            web_search.search_products("mouse", 0, store="shop.example.in")
         self.assertEqual(normal["include_domains_mode"], "prefer")
 
 

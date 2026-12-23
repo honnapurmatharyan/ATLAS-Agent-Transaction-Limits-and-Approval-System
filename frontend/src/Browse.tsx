@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 export type BrowseItem = { item_id: string; name: string; url: string; seller: string; image_url?: string | null; indicative_price_paise?: number | null }
 type CategoryData = { category: string; items: BrowseItem[]; fetched_at: string | null }
@@ -82,69 +82,142 @@ export function CategoryGrid({ api }: { api: string }) {
 // Kept for the visit, so going back to a category is instant.
 const opened = new Map<string, CategoryData>()
 
+type Card = BrowseItem & { from: string }
+type Section = { title: string | null; cards: Card[] }
+const BATCH = 24
+const priceOf = (item: BrowseItem) => item.indicative_price_paise ?? null
+
+/** Random order, with every store spread evenly from top to bottom instead of in clumps. */
+function shuffled(cards: Card[]): Card[] {
+  const stores = new Map<string, Card[]>()
+  for (const card of cards) stores.set(card.seller, [...(stores.get(card.seller) ?? []), card])
+  const placed: { at: number; card: Card }[] = []
+  for (const group of stores.values()) {
+    for (let i = group.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [group[i], group[j]] = [group[j], group[i]]
+    }
+    group.forEach((card, i) => placed.push({ at: (i + Math.random()) / group.length, card }))
+  }
+  return placed.sort((a, b) => a.at - b.at).map(p => p.card)
+}
+
+const ItemCard = memo(function ItemCard({ id, card, busy, locked, onChoose }: { id: string; card: Card; busy: boolean; locked: boolean; onChoose: (id: string, card: Card) => void }) {
+  const price = priceOf(card)
+  return <li className="item-card">
+    <Photo url={card.image_url} icon={CATEGORIES.find(c => c.key === card.from)!.icon} lazy />
+    <div className="item-body">
+      <h3 title={card.name}>{card.name}</h3>
+      <strong>{price ? rupees(price) : 'See price at store'}</strong>
+      <small>{card.seller}{(price ?? 0) > WALLET_PAISE && ' · over the demo wallet'}</small>
+      <div className="item-actions">
+        <button className="primary" type="button" disabled={locked} aria-label={`Choose ${card.name}`} onClick={() => onChoose(id, card)}>{busy ? 'Opening…' : 'Choose'}</button>
+        <a href={card.url} target="_blank" rel="noreferrer" aria-label={`View ${card.name} at ${card.seller}`}>View at store ↗</a>
+      </div>
+    </div>
+  </li>
+})
+
+/** An endless page: this category, then saved products from the other categories, then both again reshuffled.
+ *  Only opening a category for the first time can search the web. Scrolling never does. */
 export function CategoryPage({ api, category, onChoose }: { api: string; category: string; onChoose: (category: string, item: BrowseItem) => Promise<string | null> }) {
   const info = CATEGORIES.find(c => c.key === category)!
   const [data, setData] = useState<CategoryData | null>(opened.get(category) ?? null)
+  const [others, setOthers] = useState<Card[] | null>(null)
+  const [sections, setSections] = useState<Section[]>([])
+  const [shown, setShown] = useState(BATCH)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
-  const [sort, setSort] = useState('featured')
+  const [sort, setSort] = useState('mixed')
   const [walletOnly, setWalletOnly] = useState(false)
   const [choosing, setChoosing] = useState<string | null>(null)
   const [chooseError, setChooseError] = useState('')
+  const end = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const abort = new AbortController()
     setError('')
     fetch(`${api}/browse/${encodeURIComponent(category)}`, { signal: abort.signal }).then(async response => {
-      const body = await response.json()
-      if (!response.ok) throw new Error(body.detail ?? 'These products could not be loaded.')
-      opened.set(category, body); setData(body)
+      const body: CategoryData = await response.json()
+      if (!response.ok) throw new Error((body as unknown as { detail?: string }).detail ?? 'These products could not be loaded.')
+      opened.set(category, body)
+      setData(before => before?.fetched_at === body.fetched_at ? before : body) // unchanged: keep the order on screen
     }).catch(e => {
       if (abort.signal.aborted) return
       setError(e instanceof TypeError ? 'ATLAS is not running. Start it, then try again.' : e.message)
     })
+    Promise.all(CATEGORIES.filter(c => c.key !== category).map(c =>
+      fetch(`${api}/browse/${encodeURIComponent(c.key)}?saved_only=true`, { signal: abort.signal })
+        .then(r => r.ok ? r.json() : { items: [] }).then((body: CategoryData) => body.items.map(item => ({ ...item, from: c.key })))
+        .catch(() => [] as Card[]),
+    )).then(lists => { if (!abort.signal.aborted) setOthers(lists.flat()) })
     return () => abort.abort()
   }, [api, category, attempt])
 
-  const price = (item: BrowseItem) => item.indicative_price_paise ?? null
-  const items = (data?.items ?? []).filter(item => !walletOnly || (price(item) !== null && price(item)! <= WALLET_PAISE))
-  if (sort !== 'featured') items.sort((a, b) => {
-    const x = price(a), y = price(b)
-    if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1 // no price: always last
-    return sort === 'low' ? x - y : y - x
-  })
+  const own = useMemo(() => (data?.items ?? []).map(item => ({ ...item, from: category })), [data, category])
+  useEffect(() => { setSections(own.length ? [{ title: null, cards: shuffled(own) }] : []); setShown(BATCH) }, [own])
 
-  async function choose(item: BrowseItem) {
-    setChoosing(item.item_id); setChooseError('')
-    const problem = await onChoose(category, item)
+  const fits = useCallback((card: Card) => !walletOnly || (priceOf(card) !== null && priceOf(card)! <= WALLET_PAISE), [walletOnly])
+  const visible = useMemo(() => sections.map(section => {
+    const cards = section.cards.filter(fits)
+    if (sort !== 'mixed') cards.sort((a, b) => {
+      const x = priceOf(a), y = priceOf(b)
+      if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1 // no price: always last
+      return sort === 'low' ? x - y : y - x
+    })
+    return { ...section, cards }
+  }), [sections, fits, sort])
+  const total = visible.reduce((sum, section) => sum + section.cards.length, 0)
+
+  // Nearly out of cards: add the other categories, or start again in a new order.
+  useEffect(() => {
+    if (!sections.length || others === null || total >= shown + BATCH) return
+    if (!own.some(fits) && !others.some(fits)) return
+    const turnOfOthers = sections.length % 2 === 1 && others.length > 0
+    setSections(before => [...before, turnOfOthers
+      ? { title: 'More from other categories', cards: shuffled(others) }
+      : { title: `${info.label} again, in a new order`, cards: shuffled(own) }])
+  }, [sections, others, own, total, shown, fits, info.label])
+
+  // Show the next batch well before the end of the page comes into view.
+  useEffect(() => {
+    if (!end.current || total <= shown) return
+    const watcher = new IntersectionObserver(entries => { if (entries.some(e => e.isIntersecting)) setShown(n => n + BATCH) }, { rootMargin: '1500px' })
+    watcher.observe(end.current)
+    return () => watcher.disconnect()
+  }, [total, shown])
+
+  const choose = useCallback(async (id: string, card: Card) => {
+    setChoosing(id); setChooseError('')
+    const problem = await onChoose(card.from, card)
     if (problem) { setChooseError(problem); setChoosing(null) }
-  }
+  }, [onChoose])
 
+  let left = shown
   return <section className="browse" aria-labelledby="browse-title">
     <div className="browse-head">
       <div><h1 id="browse-title">{info.label}</h1>
-        <p>{data?.fetched_at ? `${data.items.length} products from trusted stores. Prices were seen on ${new Date(data.fetched_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })} and can change.` : info.blurb}</p></div>
-      {data && data.items.length > 0 && <div className="browse-tools">
-        <label className="browse-check"><input type="checkbox" checked={walletOnly} onChange={e => setWalletOnly(e.target.checked)} /> Within ₹20,000 demo wallet</label>
-        <label className="browse-sort">Sort by <select value={sort} onChange={e => setSort(e.target.value)}><option value="featured">Featured</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option></select></label>
+        <p>{data?.fetched_at ? `${data.items.length} products from ${new Set(data.items.map(i => i.seller)).size} trusted stores. Prices were seen on ${new Date(data.fetched_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })} and can change.` : info.blurb}<br />Want something specific? <a href="#/search">Describe it and ATLAS will search the web</a></p></div>
+      {own.length > 0 && <div className="browse-tools">
+        <label className="browse-check"><input type="checkbox" checked={walletOnly} onChange={e => { setWalletOnly(e.target.checked); setShown(BATCH) }} /> Within ₹20,000 demo wallet</label>
+        <label className="browse-sort">Sort by <select value={sort} onChange={e => { setSort(e.target.value); setShown(BATCH) }}><option value="mixed">Mixed</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option></select></label>
       </div>}
     </div>
     {chooseError && <p className="browse-note" role="alert">{chooseError}</p>}
     {!data && !error && <div className="item-grid" role="status" aria-label={`Loading ${info.label}`}>{Array.from({ length: 8 }, (_, i) => <div className="item-card item-loading" key={i} />)}</div>}
     {!data && error && <div className="browse-empty"><b>{info.label} could not be loaded</b><p>{error}</p><button className="secondary" type="button" onClick={() => setAttempt(n => n + 1)}>Try again</button></div>}
-    {data && items.length === 0 && <div className="browse-empty"><b>{walletOnly ? 'Nothing here fits the ₹20,000 demo wallet' : `No ${info.label.toLowerCase()} to show right now`}</b><p>{walletOnly ? 'Untick the filter to see every product.' : 'Describe what you want in the search box on the home page instead.'}</p></div>}
-    {items.length > 0 && <ul className="item-grid">{items.map(item => <li className="item-card" key={item.item_id}>
-      <Photo url={item.image_url} icon={info.icon} lazy />
-      <div className="item-body">
-        <h2 title={item.name}>{item.name}</h2>
-        <strong>{price(item) ? rupees(price(item)!) : 'See price at store'}</strong>
-        <small>{item.seller}{(price(item) ?? 0) > WALLET_PAISE && ' · over the demo wallet'}</small>
-        <div className="item-actions">
-          <button className="primary" type="button" disabled={choosing !== null} aria-label={`Choose ${item.name}`} onClick={() => choose(item)}>{choosing === item.item_id ? 'Opening…' : 'Choose'}</button>
-          <a href={item.url} target="_blank" rel="noreferrer" aria-label={`View ${item.name} at ${item.seller}`}>View at store ↗</a>
-        </div>
+    {data && !own.some(fits) && <div className="browse-empty"><b>{walletOnly ? `No ${info.label.toLowerCase()} here fit the ₹20,000 demo wallet` : `No ${info.label.toLowerCase()} to show right now`}</b><p>{walletOnly ? 'Untick the filter to see every product.' : 'Describe what you want in the search box on the home page instead.'}</p></div>}
+    {visible.map((section, n) => {
+      const cards = section.cards.slice(0, Math.max(0, left))
+      left -= section.cards.length
+      return cards.length > 0 && <div key={n}>
+        {section.title && <h2 className="browse-next">{section.title}</h2>}
+        <ul className="item-grid">{cards.map(card => {
+          const id = `${n}-${card.item_id}`
+          return <ItemCard key={id} id={id} card={card} busy={choosing === id} locked={choosing !== null} onChoose={choose} />
+        })}</ul>
       </div>
-    </li>)}</ul>}
-    <p className="browse-more">Want something specific? <a href="#/search">Describe it and ATLAS will search the web</a></p>
+    })}
+    <div ref={end} />
   </section>
 }

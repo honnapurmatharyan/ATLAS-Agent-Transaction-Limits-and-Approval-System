@@ -16,8 +16,8 @@ from .seller_trust import TRUSTED_SELLERS
 SEARCH_TIMEOUT_SECONDS = 10
 
 
-def search_products(query: str, budget_rupees: int, trusted_only: bool = False) -> list[dict]:
-    """Search shops. trusted_only (category browsing) returns only trusted stores, with page images and text."""
+def search_products(query: str, budget_rupees: int, store: str | None = None) -> list[dict]:
+    """Search shops. store (category browsing) limits it to one trusted store, with page images and text."""
     api_key = os.getenv("TAVILY_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("Live product search is not configured. Add TAVILY_API_KEY to backend/.env.")
@@ -33,7 +33,10 @@ def search_products(query: str, budget_rupees: int, trusted_only: bool = False) 
         "include_domains": list(TRUSTED_SELLERS),
         "include_domains_mode": "prefer",
     }
-    if trusted_only:
+    if store:
+        if store not in TRUSTED_SELLERS:
+            raise ValueError("Browsing only searches trusted stores")
+        options["include_domains"] = [store]
         del options["include_domains_mode"]  # the default is to return only the listed domains
         options.update(include_images=True, include_raw_content=True, max_results=20)
     payload = json.dumps(options).encode()
@@ -69,6 +72,6 @@ def search_products(query: str, budget_rupees: int, trusted_only: bool = False) 
             "snippet": str(item.get("content", ""))[:1200],
             "score": item.get("score"),
             **({"images": item.get("images"), "page_text": str(item.get("raw_content") or "")[:20_000]}
-               if trusted_only else {}),
+               if store else {}),
         })
     return results
