@@ -9,7 +9,7 @@ from .policy import check_proposal
 from .payment_rail import rail
 from .schemas import DEMO_SELLER
 from .seller_trust import TRUSTED_HOSTS, assess_host, seller_host_for_url, seller_tier
-from .india_price import extract_indicative_inr_paise
+from .india_price import listing_price_paise
 from .schemas import (
     DecisionStatus,
     Mandate,
@@ -195,7 +195,7 @@ class AtlasService:
                     product_price = inspection.price_paise
                 else:
                     if payload.simulation_checkout:
-                        product_price = extract_indicative_inr_paise(candidate["snippet"])
+                        product_price = listing_price_paise(candidate["url"], candidate["snippet"])
                         if product_price is None:
                             conn.rollback()
                             raise ValueError("No INR price was found in this search preview. Open the India store and use the manual cart flow.")

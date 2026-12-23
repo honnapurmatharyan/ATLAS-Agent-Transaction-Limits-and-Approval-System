@@ -25,7 +25,7 @@ from uuid import uuid4
 
 from .categories import CATEGORY_TERMS, canonical_category, infer_category
 from .database import append_audit_event, database, json_dump, json_load
-from .india_price import extract_indicative_inr_paise
+from .india_price import own_price_paise
 from .ranking import category_matches, rank_candidates
 from .seller_trust import assess_url
 from .web_search import search_products
@@ -63,14 +63,6 @@ _TITLE_TAIL = re.compile(
     r"\s-\s(?:flipkart|amazon|croma|myntra|reliance digital)).*$", re.IGNORECASE | re.DOTALL)
 _TITLE_HEAD = re.compile(r"^\s*(?:buy|amazon\.in\s*:)\s+", re.IGNORECASE)
 
-# A store page's text is full of prices of adverts and similar products, often before its own. Only the
-# product's own price block is trusted for display: "4.3 | 6,052 42% 25,999 ₹15,082 ... Buy at ₹14,327".
-_OWN_PRICE = (
-    re.compile(r"\d\.\d\s*\|\s*[\d,]+\s+(?:\S{0,2}\d{1,2}%\s+)?(?:₹?[\d,]+\s+)?(₹[\d,]+)"),
-    re.compile(r"(₹[\d,]+)(?:\s+\+₹\d+[^₹]{0,40})?\s+Buy at ₹"),
-    re.compile(r"(₹[\d,.]+)\s+Product Info\b"),  # Reliance Digital
-)
-
 # Product photos are loaded by the user's browser, only from these store image servers.
 _IMAGE_URL = re.compile(
     r"^https://(?:rukmini[m\d]*\.flixcart\.com/image/|m\.media-amazon\.com/images/I/)[\w./,%?=&+\-]+$")
@@ -104,15 +96,6 @@ def _product_image(images: object) -> str | None:
     for image in images if isinstance(images, list) else []:
         if isinstance(image, str) and len(image) <= 600 and _IMAGE_URL.match(image):
             return image
-    return None
-
-
-def own_price_paise(page_text: str) -> int | None:
-    """The product's own listed price, or None when it cannot be told apart from other prices on the page."""
-    for pattern in _OWN_PRICE:
-        match = pattern.search(page_text)
-        if match:
-            return extract_indicative_inr_paise(match.group(1))
     return None
 
 

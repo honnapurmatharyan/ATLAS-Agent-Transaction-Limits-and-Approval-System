@@ -21,7 +21,7 @@ from typing import Callable
 
 from . import ai_client
 from .categories import CATEGORIES, OTHER, canonical_category
-from .india_price import extract_indicative_inr_paise
+from .india_price import listing_price_paise
 from .intent_reader import (brand_first, brand_in_sentence, ground_features, names_several_categories,
                             read_brand, read_sentence, search_text)
 from .ranking import category_matches, rank_candidates
@@ -127,7 +127,7 @@ def _with_prices(items: list[dict], query: str) -> list[dict]:
         if item["url"] in urls:
             continue
         urls.add(item["url"])
-        price = extract_indicative_inr_paise(item["snippet"]) or extract_indicative_inr_paise(str(item.get("title", "")))
+        price = listing_price_paise(item["url"], item["snippet"], str(item.get("title", "")))
         output.append({**item, "indicative_price_paise": price, "found_by_query": query})
     return output
 

@@ -144,6 +144,22 @@ class BrowseTests(unittest.TestCase):
         self.assertEqual(response.json()["policy_status"], "pending_review")
         self.assertEqual(response.json()["product"]["price_paise"], 130_000)
 
+    def test_one_click_from_search_never_uses_an_adverts_price(self):
+        advert = "Other Mouse 55% 1,999 ₹999 AD "
+
+        def found(_query, _budget):
+            return [{"candidate_id": "own", "title": "Logitech M331 Mouse", "url": FLIPKART + "m331/p/itm1", "score": 0.9,
+                     "snippet": advert + "Logitech M331 4.3 | 6,052 42% 2,195 ₹1,295 Buy at ₹1,200"},
+                    {"candidate_id": "adverts", "title": "Logitech M185 Mouse", "url": FLIPKART + "m185/p/itm2",
+                     "score": 0.9, "snippet": advert}]
+        with patch("atlas.main.search_products", side_effect=found):
+            shown = self.client.post("/api/agent/search", json={
+                "request": "logitech mouse", "category": "mouse", "max_price_paise": 2_000_000}).json()["candidates"]
+        self.assertEqual({c["candidate_id"]: c["indicative_price_paise"] for c in shown}, {"own": 129_500, "adverts": None})
+        right = self.propose({"candidate_id": "own"}, simulation_checkout=True)
+        self.assertEqual(right.json()["product"]["price_paise"], 129_500)
+        self.assertEqual(self.propose({"candidate_id": "adverts"}, simulation_checkout=True).status_code, 409)
+
     def test_an_unknown_item_cannot_be_chosen(self):
         self.open()
         self.assertEqual(self.client.post("/api/browse/mouse/nope/choose").status_code, 409)

@@ -17,7 +17,7 @@ from .seller_trust import assess_url, label_results, seller_host_for_url
 from .page_inspection import inspect_product_page
 from .profile_store import delete_profile, initialize_profile_store, read_profile, save_profile
 from .schemas import LocalProfileInput
-from .india_price import extract_indicative_inr_paise
+from .india_price import listing_price_paise
 from .cart_capture import dismiss_capture, extension_origin, is_extension_request, latest_capture, record_capture
 from .categories import canonical_category, is_known_category
 from .schemas import (AgentIntentRequest, AgentIntentSuggestion, AgentRerankRequest, AgentRerankResult,
@@ -95,8 +95,7 @@ def _store_candidates(results: list[dict]) -> list[dict]:
                 "INSERT INTO search_candidates(candidate_id,title,url,source_domain,snippet,created_at,expires_at) VALUES (?,?,?,?,?,?,?)",
                 (item["candidate_id"], item["title"], item["url"], domain, item["snippet"], created.isoformat(), expires.isoformat()),
             )
-            safe_results.append({**item, "indicative_price_paise": extract_indicative_inr_paise(item["snippet"])
-                                 or extract_indicative_inr_paise(item["title"])})
+            safe_results.append({**item, "indicative_price_paise": listing_price_paise(item["url"], item["snippet"], item["title"])})
         conn.commit()
     return safe_results
 
@@ -193,8 +192,7 @@ def agent_rerank(payload: AgentRerankRequest) -> dict:
         assessment = assess_url(item["url"])
         candidates.append({**item, "allowlisted_site": assessment.label, "seller_trust": assessment.tier,
                            "seller_trust_reason": assessment.reason,
-                           "indicative_price_paise": extract_indicative_inr_paise(item["snippet"])
-                           or extract_indicative_inr_paise(item["title"])})
+                           "indicative_price_paise": listing_price_paise(item["url"], item["snippet"], item["title"])})
     candidates.sort(key=lambda c: order[c["candidate_id"]])
     outcome = rerank_with_ai(payload.request, payload.category, payload.required_features,
                              payload.max_price_paise, candidates)
