@@ -25,6 +25,7 @@ from .profile_store import CODE_LIFETIME, owner_chat, set_owner_chat
 
 ENV_PATH = Path(__file__).resolve().parents[1] / ".env"
 TOKEN_NAME = "TELEGRAM_BOT_TOKEN"
+log = logging.getLogger("uvicorn.error")
 TOKEN_SHAPE = re.compile(r"[0-9]{6,}:[A-Za-z0-9_-]{30,}")
 
 
@@ -170,7 +171,9 @@ def answer_people() -> None:
         try:
             if text:
                 write(chat, text)
+                log.info("Telegram: answered a message to the bot")
         except TelegramError as exc:
+            log.warning("Telegram: an answer did not go out. %s", exc)
             if exc.unsent:
                 continue  # it is tried again on the next round
         _answered[chat] = (who["update_id"], count + bool(text))
@@ -181,4 +184,4 @@ def keep_answering(stop: threading.Event) -> None:
         try:
             answer_people()
         except Exception:  # one failed round must not end the answers
-            logging.getLogger("uvicorn.error").exception("Telegram messages could not be answered")
+            log.exception("Telegram messages could not be answered")
