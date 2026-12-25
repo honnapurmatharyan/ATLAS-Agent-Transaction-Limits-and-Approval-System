@@ -1,7 +1,6 @@
 /* Connecting Telegram, and the messages and bills ATLAS sent. */
-.open-bot{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:18px;width:100%}
-.open-bot img{display:block;width:132px;height:132px;background:#fff;border-radius:10px}
-.open-bot ol{display:grid;gap:10px;margin:0;padding-left:20px;line-height:1.45;overflow-wrap:anywhere}.open-bot a{color:var(--gold)}
+.telegram a{color:var(--gold)}
+.people{display:grid;gap:10px;margin:0;padding:0;list-style:none}.people li{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.people span{display:grid;min-width:0;overflow-wrap:anywhere}
 .told p,.toast p{white-space:pre-line}
 .told summary{cursor:pointer;color:var(--gold)}.told details[open] summary{margin-bottom:10px}
-@media(max-width:420px){.open-bot{grid-template-columns:1fr;justify-items:center}}

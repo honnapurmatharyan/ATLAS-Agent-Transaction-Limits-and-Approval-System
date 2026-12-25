@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from atlas import database
 from atlas.schemas import MandateCreate, PurchaseIntent, PurchaseRequest
-from signed_in import user_service
+from signed_in import HOME, user_service
 
 
 class IntentBindingTests(unittest.TestCase):
@@ -67,7 +67,7 @@ class IntentBindingTests(unittest.TestCase):
         self.assertEqual(proposal.product.source_domain, "www.apple.com")
         self.assertEqual(proposal.product.price_paise, 250_000)
         self.assertEqual(proposal.product.selected_options, "Black · UK 8")
-        result = self.service.review(proposal.proposal_id, "approve")
+        result = self.service.review(proposal.proposal_id, "approve", HOME)
         self.assertEqual(result.status, "approved")
 
     def test_one_click_simulation_uses_indicative_inr_and_waits_for_review(self):
@@ -123,7 +123,7 @@ class IntentBindingTests(unittest.TestCase):
         product["selected_options"] = None
         with database.database() as conn:
             conn.execute("UPDATE proposals SET product_json=? WHERE proposal_id=?", (database.json_dump(product), proposal.proposal_id))
-        result = self.service.review(proposal.proposal_id, "approve")
+        result = self.service.review(proposal.proposal_id, "approve", HOME)
         self.assertEqual(result.status, "blocked")
         self.assertIn("USER_SELECTED_OPTIONS_MISSING", result.message)
 
@@ -148,7 +148,7 @@ class IntentBindingTests(unittest.TestCase):
         proposal = self.service.create_proposal(self.live_request(self.add_live_candidate()))
         with database.database() as conn:
             conn.execute("UPDATE search_candidates SET expires_at=? WHERE candidate_id=?", ("2020-01-01T00:00:00+00:00", "candidate-test"))
-        result = self.service.review(proposal.proposal_id, "approve")
+        result = self.service.review(proposal.proposal_id, "approve", HOME)
         self.assertEqual(result.status, "blocked")
         self.assertIn("LIVE_SEARCH_RESULT_EXPIRED_OR_CHANGED", result.message)
 
@@ -161,8 +161,8 @@ class IntentBindingTests(unittest.TestCase):
         self.assertEqual(proposal.policy_status, "pending_review")
         self.assertEqual(proposal.intent.required_features, ["black", "laptop compartment"])
 
-        result = self.service.review(proposal.proposal_id, "approve")
-        retry = self.service.review(proposal.proposal_id, "approve")
+        result = self.service.review(proposal.proposal_id, "approve", HOME)
+        retry = self.service.review(proposal.proposal_id, "approve", HOME)
         self.assertEqual(result.status, "approved")
         self.assertEqual(retry.status, "approved")
         with database.database() as conn:
@@ -179,7 +179,7 @@ class IntentBindingTests(unittest.TestCase):
         proposal = self.service.create_proposal(self.request(PurchaseIntent(
             category="backpack", required_features=[], max_price_paise=300_000,
         )))
-        self.service.review(proposal.proposal_id, "approve")
+        self.service.review(proposal.proposal_id, "approve", HOME)
         revoked = self.service.revoke_mandate(self.mandate.mandate_id)
         self.assertEqual(revoked.status, "revoked")
         self.assertEqual(revoked.reserve_remaining_paise, 0)
@@ -270,7 +270,7 @@ class IntentBindingTests(unittest.TestCase):
                 "UPDATE proposals SET intent_json=? WHERE proposal_id=?",
                 ('{"category":"headphones","required_features":[],"max_price_paise":300000}', proposal.proposal_id),
             )
-        result = self.service.review(proposal.proposal_id, "approve")
+        result = self.service.review(proposal.proposal_id, "approve", HOME)
         self.assertEqual(result.status, "blocked")
         with database.database() as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM payments").fetchone()[0], 0)

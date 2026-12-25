@@ -392,6 +392,70 @@ class PurchasedItem(BaseModel):
     image_url: str | None
 
 
+class AddressInput(BaseModel):
+    """A delivery address. Nothing is shipped to it."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    full_name: str = Field(max_length=80)
+    phone: str = Field(max_length=20)
+    line1: str = Field(max_length=100)
+    line2: str = Field(default="", max_length=100)
+    landmark: str = Field(default="", max_length=60)
+    city: str = Field(max_length=50)
+    state: str = Field(max_length=50)
+    pincode: str
+    label: Literal["Home", "Work", "Other"] = "Home"
+
+    @field_validator("full_name", "line1", "line2", "landmark", "city", "state")
+    @classmethod
+    def one_line(cls, value: str) -> str:
+        return " ".join(value.split())
+
+    @field_validator("full_name")
+    @classmethod
+    def a_name(cls, value: str) -> str:
+        return _person_name(value)
+
+    @field_validator("phone")
+    @classmethod
+    def a_mobile(cls, value: str) -> str:
+        return _indian_mobile(value)
+
+    @field_validator("line1", "city", "state")
+    @classmethod
+    def not_empty(cls, value: str, info) -> str:
+        if len(value) < 2:
+            raise ValueError({"line1": "Enter the house and street", "city": "Enter the city", "state": "Enter the state"}[info.field_name])
+        return value
+
+    @field_validator("pincode")
+    @classmethod
+    def six_digits(cls, value: str) -> str:
+        pincode = re.sub(r"\s", "", value)
+        if not re.fullmatch(r"[1-9][0-9]{5}", pincode):
+            raise ValueError("Enter the 6-digit PIN code")
+        return pincode
+
+
+class Address(AddressInput):
+    address_id: str
+
+
+class TrackingStep(BaseModel):
+    key: Literal["ordered", "packed", "shipped", "out_for_delivery", "delivered"]
+    title: str
+    detail: str
+    at: datetime  # also for steps still to come
+    done: bool
+
+
+class Tracking(BaseModel):
+    """A pretend delivery that runs by itself within minutes."""
+    status: str  # the key of the latest finished step
+    simulated: Literal[True] = True
+    expected_at: datetime
+    steps: list[TrackingStep]
+
+
 class Purchase(BaseModel):
     """One approved payment, for one product or a whole cart."""
     purchase_id: str
@@ -404,6 +468,8 @@ class Purchase(BaseModel):
     mandate_left_paise: int  # right after this payment
     simulated: Literal[True] = True
     items: list[PurchasedItem]
+    address: AddressInput | None  # the copy made at payment; null for payments from before addresses existed
+    tracking: Tracking
 
 
 class UserMessage(BaseModel):
@@ -415,6 +481,14 @@ class UserMessage(BaseModel):
 
 class ReviewAction(BaseModel):
     action: str = Field(pattern="^(approve|reject)$")
+    address_id: str | None = Field(default=None, max_length=64)  # needed to approve
+
+
+def _indian_mobile(value: str) -> str:
+    match = re.fullmatch(r"(?:\+91|91|0)?([6-9][0-9]{9})", re.sub(r"[\s-]", "", value))
+    if not match:
+        raise ValueError("Enter a 10-digit mobile number")
+    return match[1]
 
 
 def _person_name(value: str) -> str:
@@ -439,39 +513,33 @@ class SignIn(ProfileName):
     @field_validator("phone")
     @classmethod
     def indian_mobile(cls, value: str) -> str:
-        digits = re.sub(r"[\s-]", "", value)
-        match = re.fullmatch(r"(?:\+91|91|0)?([6-9][0-9]{9})", digits)
-        if not match:
-            raise ValueError("Enter a 10-digit mobile number")
-        return match.group(1)
+        return _indian_mobile(value)
 
 
-class BotLink(BaseModel):
-    """How to reach the bot. All None when no working token is saved, or Telegram cannot be reached."""
-    bot: str | None = None
-    url: str | None = None
-    qr: str | None = None  # the url as a picture, for a phone's camera
-
-
-class LoginState(BaseModel):
+class LoginCode(BaseModel):
     """The code itself is never part of an answer.
 
-    connect: the number has to be shared with the bot first. code: the code was sent to its Telegram.
-    failed: Telegram could not be used. ended: ask for a new code."""
-    step: Literal["connect", "code", "failed", "ended"]
-
-
-class LoginCode(LoginState, BotLink):
+    code: it was sent to the owner's Telegram. connect: no Telegram is connected yet. failed: Telegram could not be used."""
+    step: Literal["code", "connect", "failed"]
     challenge: str
     resend_in: int
 
 
-class LoginChallenge(BaseModel):
-    challenge: str = Field(max_length=100)
+class TelegramPerson(BaseModel):
+    person_id: str
+    name: str
+    username: str | None
 
 
-class TelegramStatus(BotLink):
+class TelegramStatus(BaseModel):
+    """bot is None when no working token is saved. people wrote to the bot and may be the owner; empty once connected."""
+    bot: str | None
     linked: bool
+    people: list[TelegramPerson] = Field(default_factory=list)
+
+
+class TelegramConnect(BaseModel):
+    person_id: str = Field(max_length=64)
 
 
 class CodeEntry(BaseModel):

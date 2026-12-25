@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from atlas import database
 from atlas.main import app, require_login
-from signed_in import ACCOUNT, signed_in_client
+from signed_in import ACCOUNT, HOME, signed_in_client
 
 HOST = "www.flipkart.com"
 
@@ -47,7 +47,7 @@ class CartTests(unittest.TestCase):
         return self.client.post("/api/orders", json={"mandate_id": mandate_id})
 
     def review(self, order, action="approve"):
-        return self.client.post(f"/api/orders/{order['order_id']}/review", json={"action": action})
+        return self.client.post(f"/api/orders/{order['order_id']}/review", json={"action": action, "address_id": HOME})
 
     def balance(self):
         return self.client.get("/api/wallet").json()[0]["balance_paise"]
@@ -77,6 +77,8 @@ class CartTests(unittest.TestCase):
         order = self.order(mandate).json()
         self.assertEqual((order["policy_status"], order["total_paise"], [i["quantity"] for i in order["items"]]), ("pending_review", 230_000, [2, 1]))
         self.assertEqual(self.balance(), before)
+        refused = self.client.post(f"/api/orders/{order['order_id']}/review", json={"action": "approve"})
+        self.assertEqual((refused.status_code, self.balance()), (409, before))  # no address
         self.assertEqual(self.review(order).json()["status"], "approved")
         self.assertEqual(self.balance(), before - 230_000)
         self.assertIn("already", self.review(order).json()["message"])
@@ -86,6 +88,7 @@ class CartTests(unittest.TestCase):
         [bought] = self.client.get("/api/purchases").json()
         self.assertEqual((bought["purchase_id"], bought["total_paise"], bought["account_ending"]), (order["order_id"], 230_000, "0001"))
         self.assertEqual([(i["item_id"], i["quantity"], i["price_paise"]) for i in bought["items"]], [("a1", 2, 70_000), ("a2", 1, 90_000)])
+        self.assertEqual((bought["address"]["pincode"], bought["tracking"]["status"]), ("411001", "ordered"))
         bill, paid = [m["body"] for m in self.client.get("/api/messages").json()[:2]]
         self.assertIn("Paid now: ₹2,300\nLeft: ", paid)
         self.assertIn("2 × ₹700 = ₹1,400", bill)

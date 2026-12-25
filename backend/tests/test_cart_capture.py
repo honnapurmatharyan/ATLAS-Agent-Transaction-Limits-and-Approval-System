@@ -6,7 +6,7 @@ from unittest.mock import patch
 from atlas import database
 from atlas.cart_capture import DEFAULT_EXTENSION_ID
 from atlas.schemas import MandateCreate, PurchaseIntent, PurchaseRequest
-from signed_in import signed_in_client, user_service
+from signed_in import HOME, signed_in_client, user_service
 
 EXT_HEADERS = {"Origin": f"chrome-extension://{DEFAULT_EXTENSION_ID}", "X-ATLAS-Extension": "1"}
 SHOE = {
@@ -89,7 +89,7 @@ class CartCaptureTests(unittest.TestCase):
         self.assertEqual(proposal.policy_status, "pending_review")
         self.assertEqual(proposal.product.capture_source, "extension")
         self.assertEqual(proposal.product.page_price_paise, 1_179_500)
-        self.assertEqual(service.review(proposal.proposal_id, "approve").status, "approved")
+        self.assertEqual(service.review(proposal.proposal_id, "approve", HOME).status, "approved")
 
 
 if __name__ == "__main__":

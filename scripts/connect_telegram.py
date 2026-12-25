@@ -33,7 +33,7 @@ def main() -> int:
         return 1
     save(token, telegram.ENV_PATH)
     print(f"\nSaved. Your bot is @{name}.")
-    print("Now open ATLAS and log in. It shows how to share your phone number with the bot.")
+    print("Press Start in the bot, then open your account page in ATLAS and confirm that it is you.")
     return 0
 
 

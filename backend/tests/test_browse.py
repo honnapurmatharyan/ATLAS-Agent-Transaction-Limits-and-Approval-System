@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from atlas import browse, database, web_search
-from signed_in import signed_in_client
+from signed_in import HOME, signed_in_client
 
 FLIPKART = "https://www.flipkart.com/"
 PHOTO = "https://rukminim2.flixcart.com/image/300/300/xif0q/mouse/a.jpeg?q=70"
@@ -223,7 +223,7 @@ class BrowseTests(unittest.TestCase):
                          ("pending_review", 129_500, True))
         with database.database() as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM payments").fetchone()[0], 0)
-        paid = self.client.post(f"/api/proposals/{proposal['proposal_id']}/review", json={"action": "approve"}).json()
+        paid = self.client.post(f"/api/proposals/{proposal['proposal_id']}/review", json={"action": "approve", "address_id": HOME}).json()
         self.assertEqual(paid["status"], "approved")
 
     def test_add_to_cart_is_blocked_over_the_limit_and_refused_without_a_price(self):

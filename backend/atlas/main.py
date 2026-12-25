@@ -1,3 +1,4 @@
+import threading
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -8,7 +9,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import cart, messages, telegram
+from . import cart, messages, telegram, tracking
 from .bank_store import add_account, get_account, initialize_bank_store, list_accounts, remove_account
 from .banks import BANKS
 from .database import append_audit_event, database, initialize_database, json_dump, json_load, verify_audit_chain
@@ -21,11 +22,11 @@ from .vision import VisionConfigurationError, VisionProviderError, analyze_refer
 from .seller_trust import assess_url, label_results, seller_host_for_url
 from .page_inspection import inspect_product_page
 from .profile_store import (RESEND_AFTER, SESSION_LIFETIME, CodeError, CodeWaitError, NameMismatchError, ProfileStoreError,
-                            end_session, forget_chat, initialize_profile_store, issue_code, login_state, read_profile,
-                            rename_profile, session_user, start_login, start_session, telegram_chat, unlink_telegram,
-                            use_code, wait_for_phone, waiting_for_phone)
-from .schemas import (BankAccount, BankAccountCreate, Cart, CartAdd, CartQuantity, CodeEntry, LoginChallenge, LoginCode, LoginState,
-                      Me, OrderCreate, ProfileName, Purchase, ReviewOrder, SignIn, TelegramStatus, UserMessage)
+                            end_session, forget_owner_chat, initialize_profile_store, issue_code, list_addresses, owner_chat,
+                            read_profile, remove_address, rename_profile, save_address, session_user, start_login,
+                            start_session, use_address, use_code)
+from .schemas import (Address, AddressInput, BankAccount, BankAccountCreate, Cart, CartAdd, CartQuantity, CodeEntry, LoginCode,
+                      Me, OrderCreate, ProfileName, Purchase, ReviewOrder, SignIn, TelegramConnect, TelegramStatus, UserMessage)
 from .india_price import listing_price_paise
 from .cart_capture import dismiss_capture, extension_origin, is_extension_request, latest_capture, record_capture
 from .categories import canonical_category, is_known_category
@@ -44,13 +45,16 @@ async def lifespan(_: FastAPI):
     initialize_database()
     initialize_profile_store()
     initialize_bank_store()
+    stop = threading.Event()
+    threading.Thread(target=tracking.keep_telling, args=(stop,), daemon=True).start()
     yield
+    stop.set()
 
 
 SESSION_COOKIE = "atlas_session"
 # Everything else needs a signed-in user, including endpoints added later. The browser extension
 # has no session; its capture endpoint checks the extension's own origin instead.
-PUBLIC_PATHS = {"/api/health", "/api/auth/code", "/api/auth/code/status", "/api/auth/login", "/api/auth/logout", "/api/cart/capture", "/api/sellers/assess"}
+PUBLIC_PATHS = {"/api/health", "/api/auth/code", "/api/auth/login", "/api/auth/logout", "/api/cart/capture", "/api/sellers/assess"}
 
 
 def require_login(request: Request) -> str:
@@ -103,35 +107,23 @@ def _account_event(event_type: str, user_id: str, decision: str, **details: str)
 
 @app.post("/api/auth/code", response_model=LoginCode)
 def request_login_code(payload: SignIn) -> dict:
-    """Step 1 of logging in: a one-time code goes to the Telegram of this phone number, and nowhere else."""
+    """Step 1 of logging in: a one-time code goes to the owner's Telegram, and nowhere else."""
     try:
-        challenge, chat = start_login(payload.full_name, payload.phone)
+        challenge = start_login(payload.full_name, payload.phone)
     except NameMismatchError as exc:
         _account_event("sign_in_denied", exc.user_id, "denied", reason_code="NAME_MISMATCH")
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except CodeWaitError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
     answer = {"challenge": challenge, "resend_in": int(RESEND_AFTER.total_seconds())}
-    if chat is not None:
-        try:
-            telegram.write_code(chat, issue_code(challenge))
-            return {**answer, "step": "code"}
-        except telegram.TelegramError as exc:
-            if not exc.refused:
-                return {**answer, "step": "failed"}
-            forget_chat(chat)
-            challenge, _ = start_login(payload.full_name, payload.phone, again=True)
-            answer["challenge"] = challenge
-    link = telegram.bot_link()
-    return {**answer, **link, "step": "connect" if link["bot"] else "failed"}
-
-
-@app.post("/api/auth/code/status", response_model=LoginState)
-def login_code_status(payload: LoginChallenge) -> dict:
-    """While a login waits for its phone number, this also looks for it among the messages sent to the bot."""
-    if login_state(payload.challenge) == "connect":
-        telegram.read_shared_phones()
-    return {"step": login_state(payload.challenge)}
+    chat = owner_chat()
+    if chat is None:
+        return {**answer, "step": "connect"}
+    try:
+        telegram.write_code(chat, issue_code(challenge), payload.phone)
+    except telegram.TelegramError:
+        return {**answer, "step": "failed"}
+    return {**answer, "step": "code"}
 
 
 @app.post("/api/auth/login", response_model=Me)
@@ -419,7 +411,10 @@ def create_proposal(payload: PurchaseRequest, service: AtlasService = Depends(us
 def review_proposal(proposal_id: str, payload: ReviewAction, background: BackgroundTasks, service: AtlasService = Depends(user_service)) -> PurchaseResult:
     background.add_task(messages.deliver, service.user_id)
     try:
-        return service.review(proposal_id, payload.action)
+        result = service.review(proposal_id, payload.action, payload.address_id)
+        if result.status == "approved":
+            use_address(service.user_id, payload.address_id)
+        return result
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -466,9 +461,14 @@ def create_order(payload: OrderCreate, service: AtlasService = Depends(user_serv
 def review_order(order_id: str, payload: ReviewAction, background: BackgroundTasks, service: AtlasService = Depends(user_service)) -> PurchaseResult:
     background.add_task(messages.deliver, service.user_id)
     try:
-        return service.review_order(order_id, payload.action)
+        result = service.review_order(order_id, payload.action, payload.address_id)
+        if result.status == "approved":
+            use_address(service.user_id, payload.address_id)
+        return result
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.get("/api/purchases", response_model=list[Purchase])
@@ -478,27 +478,61 @@ def list_purchases(service: AtlasService = Depends(user_service)) -> list[dict]:
 
 @app.get("/api/telegram", response_model=TelegramStatus)
 def telegram_status(user_id: str = Depends(require_login)) -> dict:
-    """While the user connects Telegram, this also looks for their number among the messages sent to the bot."""
-    if waiting_for_phone(user_id):
-        telegram.read_shared_phones()
-    return {**telegram.bot_link(), "linked": telegram_chat(user_id) is not None}
+    """Until a chat is connected, this also lists who wrote to the bot, for the user to point out themselves."""
+    linked = owner_chat() is not None
+    return {"bot": telegram.bot_name(), "linked": linked, "people": [] if linked else telegram.people()}
 
 
-@app.post("/api/telegram/link", response_model=TelegramStatus)
-def link_telegram(user_id: str = Depends(require_login)) -> dict:
-    """Start waiting for the user to share the number of this profile with the bot."""
-    link = telegram.bot_link()
-    if link["bot"] is None:
-        raise HTTPException(status_code=409, detail="No Telegram bot is connected to ATLAS yet, or Telegram cannot be reached.")
-    wait_for_phone(user_id)
-    return {**link, "linked": telegram_chat(user_id) is not None}
+@app.post("/api/telegram/connect", response_model=TelegramStatus)
+def connect_telegram(payload: TelegramConnect, user_id: str = Depends(require_login)) -> dict:
+    """The signed-in user says which Telegram account is theirs. Every code and message then goes there."""
+    if not telegram.connect(payload.person_id):
+        raise HTTPException(status_code=409, detail="This Telegram account could not be connected. Press Start in the bot again.")
+    _account_event("telegram_linked", user_id, "allowed")
+    return {"bot": telegram.bot_name(), "linked": True}
 
 
 @app.delete("/api/telegram")
 def disconnect_telegram(user_id: str = Depends(require_login)) -> dict[str, str]:
-    unlink_telegram(user_id)
+    forget_owner_chat()
     _account_event("telegram_unlinked", user_id, "removed")
     return {"status": "unlinked"}
+
+
+@app.get("/api/addresses", response_model=list[Address])
+def get_addresses(user_id: str = Depends(require_login)) -> list[dict]:
+    return list_addresses(user_id)
+
+
+@app.post("/api/addresses", response_model=list[Address])
+def add_address(payload: AddressInput, user_id: str = Depends(require_login)) -> list[dict]:
+    try:
+        save_address(user_id, payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return list_addresses(user_id)
+
+
+def _own_address(found: bool, user_id: str) -> list[dict]:
+    if not found:
+        raise HTTPException(status_code=404, detail="This address is no longer saved.")
+    return list_addresses(user_id)
+
+
+@app.put("/api/addresses/{address_id}", response_model=list[Address])
+def change_address(address_id: str, payload: AddressInput, user_id: str = Depends(require_login)) -> list[dict]:
+    """Orders already paid keep the address they had."""
+    return _own_address(save_address(user_id, payload.model_dump(), address_id), user_id)
+
+
+@app.post("/api/addresses/{address_id}/use", response_model=list[Address])
+def choose_address(address_id: str, user_id: str = Depends(require_login)) -> list[dict]:
+    return _own_address(use_address(user_id, address_id), user_id)
+
+
+@app.delete("/api/addresses/{address_id}", response_model=list[Address])
+def delete_address(address_id: str, user_id: str = Depends(require_login)) -> list[dict]:
+    return _own_address(remove_address(user_id, address_id), user_id)
 
 
 @app.get("/api/messages", response_model=list[UserMessage])

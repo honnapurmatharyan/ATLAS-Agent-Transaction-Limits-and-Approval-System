@@ -223,6 +223,14 @@ def initialize_database() -> None:
                 channel TEXT NOT NULL CHECK(channel IN ('queued','screen','telegram')),
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS deliveries (
+                purchase_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                bill_no TEXT NOT NULL,
+                placed_at TEXT NOT NULL,
+                sealed_address BLOB NOT NULL,
+                told_step INTEGER NOT NULL DEFAULT 0
+            );
             CREATE INDEX IF NOT EXISTS idx_messages_user ON messages(user_id, created_at);
             CREATE INDEX IF NOT EXISTS idx_proposals_mandate ON proposals(mandate_id, created_at);
             CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_events(created_at);
@@ -290,7 +298,7 @@ def initialize_database() -> None:
         conn.execute("DROP INDEX IF EXISTS idx_wallet_user")
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_bank_account ON wallet_accounts(bank_account_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_mandates_user ON mandates(user_id, created_at)")
-        conn.execute("PRAGMA user_version = 10")
+        conn.execute("PRAGMA user_version = 11")
         seed_time = datetime.now(UTC).isoformat()
         inserted = conn.execute(
             "INSERT OR IGNORE INTO wallet_accounts(account_id,owner_name,account_type,balance_paise,reserved_paise,created_at) VALUES ('demo-customer','ATLAS Demo Customer','customer',2000000,0,?)",

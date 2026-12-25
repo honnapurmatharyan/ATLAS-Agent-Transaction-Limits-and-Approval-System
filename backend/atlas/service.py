@@ -6,10 +6,12 @@ from .agent import looks_like_listing_page
 from .bank_store import LIMIT_CAP_PAISE, get_account
 from .browse import saved_by_url
 from .categories import canonical_category, infer_category
+from . import tracking
 from .database import append_audit_event, database, json_dump, json_load
 from .messages import bill_no, record, record_bill, record_payment, rupees
 from .policy import check_proposal
 from .payment_rail import rail
+from .profile_store import get_address
 from .schemas import DEMO_SELLER
 from .seller_trust import TRUSTED_HOSTS, assess_host, seller_host_for_url, seller_tier
 from .india_price import listing_price_paise
@@ -28,6 +30,7 @@ from .schemas import (
 )
 
 
+NO_ADDRESS = "Add a delivery address before you pay."
 NO_OPTIONS = "Options not selected; simulation uses listing only"
 
 
@@ -193,6 +196,13 @@ class AtlasService:
         """For messages: the account's last digits, never the bank's name."""
         account = get_account(self.user_id, bank_account_id) if bank_account_id else None
         return f"account ending {account['account_number'][-4:]}" if account else "your account"
+
+    def _delivery_address(self, address_id: str | None) -> dict:
+        """One of this user's own addresses. Without one nothing is decided, and the payment can be approved later."""
+        address = get_address(self.user_id, address_id)
+        if address is None:
+            raise ValueError(NO_ADDRESS)
+        return address
 
     def _active_mandate(self, conn, mandate_id: str):
         self._expire_due_mandates(conn, mandate_id)
@@ -416,15 +426,17 @@ class AtlasService:
         self._event(conn, "simulated_payment_recorded", row["mandate_id"], row["proposal_id"], "approved", {"transaction_id": transaction_id, "amount_paise": amount})
         return transaction_id
 
-    def _tell_paid(self, conn, mandate_id: str, purchase_id: str, paid_at: datetime, items: list[tuple[Product, int]]) -> None:
-        """One message with what is left of the limit, then the bill."""
+    def _tell_paid(self, conn, mandate_id: str, purchase_id: str, paid_at: datetime, items: list[tuple[Product, int]], address: dict) -> None:
+        """One message with what is left of the limit, then the bill. The pretend delivery starts too."""
         row = conn.execute("SELECT * FROM mandates WHERE mandate_id=?", (mandate_id,)).fetchone()
         paid, account = sum(product.price_paise * quantity for product, quantity in items), self._account_name(row["bank_account_id"])
         record_payment(conn, self.user_id, mandate=row["max_total_paise"], spent_before=row["amount_spent_paise"] - paid, paid=paid, account=account)
-        record_bill(conn, self.user_id, number=bill_no(purchase_id, paid_at), paid_at=paid_at, account=account,
+        number = bill_no(purchase_id, paid_at)
+        tracking.start(conn, self.user_id, purchase_id, number, paid_at, address)
+        record_bill(conn, self.user_id, number=number, paid_at=paid_at, account=account, address=address,
                     items=[(product.name, _seller_name(product), None if product.selected_options == NO_OPTIONS else product.selected_options, quantity, product.price_paise) for product, quantity in items])
 
-    def review(self, proposal_id: str, action: str) -> PurchaseResult:
+    def review(self, proposal_id: str, action: str, address_id: str | None = None) -> PurchaseResult:
         with database() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(DECISION_SQL + "p.proposal_id=?", (self.user_id, proposal_id)).fetchone()
@@ -442,6 +454,7 @@ class AtlasService:
                 self._event(conn, "proposal_rejected", row["mandate_id"], proposal_id, "rejected", {})
                 conn.commit()
                 return PurchaseResult(proposal_id=proposal_id, status=DecisionStatus.REJECTED, message="You rejected the proposal. No payment was made.")
+            address = self._delivery_address(address_id)
             now = now_utc()
             product, reasons = self._approval_reasons(conn, row, now)
             if reasons:
@@ -450,11 +463,11 @@ class AtlasService:
                 conn.commit()
                 return PurchaseResult(proposal_id=proposal_id, status=DecisionStatus.BLOCKED, message="ATLAS blocked payment at approval time: " + ", ".join(reasons))
             transaction_id = self._settle(conn, row, product, now)
-            self._tell_paid(conn, row["mandate_id"], proposal_id, now, [(product, row["quantity"])])
+            self._tell_paid(conn, row["mandate_id"], proposal_id, now, [(product, row["quantity"])], address)
             conn.commit()
             return PurchaseResult(proposal_id=proposal_id, status=DecisionStatus.APPROVED, message="Simulated payment recorded. No real money was moved.", simulated_transaction_id=transaction_id)
 
-    def review_order(self, order_id: str, action: str) -> PurchaseResult:
+    def review_order(self, order_id: str, action: str, address_id: str | None = None) -> PurchaseResult:
         """Approve or decline a whole order. All of it is paid in one transaction, or none of it."""
         def close(conn, status: DecisionStatus, message: str) -> PurchaseResult:
             conn.execute("UPDATE orders SET status=? WHERE order_id=?", (status.value, order_id))
@@ -476,6 +489,7 @@ class AtlasService:
                 conn.execute("UPDATE proposals SET policy_status='rejected' WHERE order_id=?", (order_id,))
                 self._event(conn, "order_rejected", mandate_id, None, "rejected", {"order_id": order_id})
                 return close(conn, DecisionStatus.REJECTED, "You declined the order. No payment was made.")
+            address = self._delivery_address(address_id)
             now = now_utc()
             checked = [(row, *self._approval_reasons(conn, row, now)) for row in rows]
             total = sum(product.price_paise * row["quantity"] for row, product, _ in checked)
@@ -495,7 +509,7 @@ class AtlasService:
             paid_for = json_load(order["cart_item_ids_json"])
             conn.execute(f"DELETE FROM cart_items WHERE user_id=? AND cart_item_id IN ({','.join('?' * len(paid_for))})", (self.user_id, *paid_for))
             self._event(conn, "order_paid", mandate_id, None, "approved", {"order_id": order_id, "total_paise": total})
-            self._tell_paid(conn, mandate_id, order_id, now, [(product, row["quantity"]) for row, product, _ in checked])
+            self._tell_paid(conn, mandate_id, order_id, now, [(product, row["quantity"]) for row, product, _ in checked], address)
             result = close(conn, DecisionStatus.APPROVED, "Simulated payment recorded. No real money was moved.")
             return result.model_copy(update={"simulated_transaction_id": f"order_{order_id[:8]}"})
 
@@ -525,6 +539,7 @@ class AtlasService:
                 WHERE m.user_id=? ORDER BY y.created_at DESC,p.rowid LIMIT 500""", (self.user_id,)).fetchall()
         products = [Product.model_validate(json_load(row["product_json"])) for row in rows]
         saved = saved_by_url({product.category for product in products})
+        delivered_to = tracking.addresses(self.user_id)
         purchases: dict[str, dict] = {}
         for row, product in zip(rows, products):
             key = row["order_id"] or row["proposal_id"]
@@ -533,6 +548,7 @@ class AtlasService:
                 purchases[key] = {"purchase_id": key, "paid_at": row["created_at"], "bank_account_id": row["bank_account_id"],
                                   "account_ending": account["account_number"][-4:] if account else None, "total_paise": 0,
                                   "bill_no": bill_no(key, datetime.fromisoformat(row["created_at"])),
+                                  "address": delivered_to.get(key), "tracking": tracking.timeline(datetime.fromisoformat(row["created_at"])),
                                   "mandate_total_paise": row["max_total_paise"], "mandate_left_paise": row["max_total_paise"] - row["spent_paise"], "items": []}
             item = saved.get(product.source_url or "", {})
             purchases[key]["total_paise"] += row["amount_paise"]

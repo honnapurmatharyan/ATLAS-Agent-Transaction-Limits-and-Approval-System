@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from atlas import bank_store, database, messages, profile_store, telegram
+from atlas import bank_store, database, messages, profile_store, telegram, tracking
 from atlas.banks import BANK_NAMES
 from atlas.main import PUBLIC_PATHS, app
 
@@ -21,6 +21,8 @@ DEMO_PURCHASE = {"request": "Find a black backpack with laptop compartment",
                  "intent": {"category": "backpack", "required_features": [], "max_price_paise": 300_000}}
 
 REAL_CALL = telegram.call
+OWNER = 4242  # the owner's Telegram chat, connected before each test
+ADDRESS = {"full_name": "Asha Rao", "phone": "9000000001", "line1": "14 Lake View", "city": "Pune", "state": "Maharashtra", "pincode": "411001"}
 
 
 @unittest.skipUnless(os.name == "nt", "DPAPI is Windows-specific")
@@ -42,6 +44,7 @@ class AccountTests(unittest.TestCase):
         database.initialize_database()
         profile_store.initialize_profile_store()
         bank_store.initialize_bank_store()
+        profile_store.set_owner_chat(OWNER)
 
     def login(self, who):
         client = TestClient(app)
@@ -57,41 +60,39 @@ class AccountTests(unittest.TestCase):
             if method == "getMe":
                 return {"username": "atlas_test_bot"}
             if method == "getUpdates":
-                return [u for u in self.waiting if u["update_id"] >= data["offset"]]
+                return self.waiting
             if self.telegram_error:
                 raise self.telegram_error
             self.sent.append((data["chat_id"], data["text"]))
         telegram.ENV_PATH.write_text("OTHER=1\nTELEGRAM_BOT_TOKEN=123456789:" + "x" * 35)
-        for patcher in (patch.object(telegram, "call", call), patch.object(telegram, "_next_update", 0), patch.dict(telegram._names, clear=True)):
+        for patcher in (patch.object(telegram, "call", call), patch.dict(telegram._names, clear=True)):
             patcher.start()
             self.addCleanup(patcher.stop)
 
     def receive(self, sender, kind="private", **message):
-        chat = sender if kind == "private" else -5
+        chat = message.pop("chat_id", sender if kind == "private" else -5)
         self.waiting.append({"update_id": len(self.waiting) + 1,
-                             "message": {"from": {"id": sender}, "chat": {"id": chat, "type": kind}, **message}})
-
-    def share(self, client, sent, who):
-        """The person behind this number shares it with the bot. Their Telegram id is the number itself."""
-        self.receive(int(who["phone"]), contact={"phone_number": "91" + who["phone"], "user_id": int(who["phone"])})
-        return self.status(client, sent)
-
-    def status(self, client, sent):
-        return client.post("/api/auth/code/status", json={"challenge": sent["challenge"]}).json()["step"]
+                             "message": {"from": {"id": sender, "first_name": f"Person {sender}"}, "chat": {"id": chat, "type": kind}, **message}})
 
     def last_code(self):
         return self.sent[-1][1].split()[1]
 
     def code(self, client, who=ASHA):
-        """Ask for a code, sharing the number when needed. The code is read from the person's own chat."""
+        """Ask for a code and read it from the owner's chat."""
         response = client.post("/api/auth/code", json=who)
-        self.assertEqual(response.status_code, 200, response.text)
-        sent = response.json()
-        if sent["step"] == "connect":
-            self.assertEqual(self.share(client, sent, who), "code")
-        self.assertEqual(self.sent[-1][0], int(who["phone"].replace(" ", "")[-10:]))
+        self.assertEqual((response.status_code, response.json().get("step")), (200, "code"), response.text)
+        self.assertEqual(self.sent[-1][0], OWNER)
         self.assertNotIn(self.last_code(), response.text)
-        return {**sent, "code": self.last_code()}
+        return {**response.json(), "code": self.last_code()}
+
+    def address(self, client, **change):
+        """Save an address and return its id."""
+        response = client.post("/api/addresses", json={**ADDRESS, **change})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()[0]["address_id"]
+
+    def approve(self, client, proposal, address_id):
+        return client.post(f"/api/proposals/{proposal['proposal_id']}/review", json={"action": "approve", "address_id": address_id})
 
     def enter(self, client, sent, code=None):
         return client.post("/api/auth/login", json={"challenge": sent["challenge"], "code": code or sent["code"]})
@@ -203,29 +204,45 @@ class AccountTests(unittest.TestCase):
         self.later(minutes=15)
         self.code(client)
 
-    def test_a_code_goes_only_to_the_telegram_account_of_the_typed_number(self):
-        client = TestClient(app)
-        sent = client.post("/api/auth/code", json=ASHA).json()
-        self.assertEqual((sent["step"], sent["url"]), ("connect", "https://t.me/atlas_test_bot?start=login"))
-        self.assertTrue(sent["qr"].startswith("data:image/svg+xml"))
-        asha, other = int(ASHA["phone"]), 77
-        own = {"phone_number": "+91" + ASHA["phone"], "user_id": asha}
-        self.receive(other, text="/start login")
-        self.receive(other, contact=own)  # Asha's contact, forwarded by someone else
-        self.receive(other, contact={"phone_number": own["phone_number"]})  # typed into an address book
-        self.receive(other, contact={"phone_number": "91" + RAVI["phone"], "user_id": other})  # not the number typed
-        self.receive(other, contact={"phone_number": "1" + ASHA["phone"], "user_id": other})  # another country
-        self.receive(asha, "group", contact=own)
-        self.assertEqual(self.status(client, sent), "connect")
-        self.assertEqual({chat for chat, _ in self.sent}, {other})
-        self.assertFalse(any("login code. It works" in text for _, text in self.sent))
-        self.assertEqual(self.enter(client, sent, "000000").status_code, 403)
+    def test_every_code_goes_to_the_owner_and_nobody_else_can_become_the_owner(self):
+        self.code(TestClient(app))
+        self.code(TestClient(app), RAVI)
+        self.assertIn("ending 0002", self.sent[-1][1])
+        client = self.login({"full_name": "Third Person", "phone": "9000000003"})
+        self.receive(77, text="/start")
+        self.assertEqual(client.get("/api/telegram").json(), {"bot": "atlas_test_bot", "linked": True, "people": []})
+        self.assertEqual(client.post("/api/telegram/connect", json={"person_id": telegram._person_id(telegram.bot_token(), 77)}).status_code, 409)
+        self.assertEqual({chat for chat, _ in self.sent}, {OWNER})
 
-        self.assertEqual(self.share(client, sent, ASHA), "code")
-        self.assertEqual(self.sent[-1][0], asha)
-        self.assertEqual(self.enter(client, sent, self.last_code()).status_code, 200)
+    def test_connecting_needs_a_login_and_a_choice_of_someone_who_wrote_privately(self):
+        client = self.login(ASHA)
+        client.delete("/api/telegram")
+        self.sent.clear()
+        self.receive(77, text="/start")
+        self.receive(88, text="/start")
+        self.receive(99, "group", text="/start")
+        self.receive(66, text="/start", chat_id=67)
+        status = client.get("/api/telegram")
+        self.assertEqual([p["name"] for p in status.json()["people"]], ["Person 88", "Person 77"])
+        self.assertFalse(status.json()["linked"])  # writing to the bot is not enough
+        self.assertEqual(self.sent, [])
+        person = {"person_id": status.json()["people"][1]["person_id"]}
+        self.assertEqual(TestClient(app).post("/api/telegram/connect", json=person).status_code, 401)
+        self.assertEqual(client.post("/api/telegram/connect", json={"person_id": "made-up"}).status_code, 409)
+        self.assertTrue(client.post("/api/telegram/connect", json=person).json()["linked"])
+        self.assertEqual({chat for chat, _ in self.sent}, {77})
         self.later(minutes=1)
-        self.assertEqual(client.post("/api/auth/code", json=ASHA).json()["step"], "code")  # no sharing the second time
+        TestClient(app).post("/api/auth/code", json=ASHA)
+        self.assertEqual(self.sent[-1][0], 77)
+
+    def test_without_a_connected_chat_no_code_is_shown_or_sent(self):
+        profile_store.forget_owner_chat()
+        client = TestClient(app)
+        answer = client.post("/api/auth/code", json=ASHA)
+        self.assertEqual((answer.json()["step"], self.sent), ("connect", []))
+        code = profile_store.code_for_owner(ASHA["phone"])
+        self.assertNotIn(code, answer.text)
+        self.assertEqual(self.enter(client, answer.json(), code).status_code, 200)
 
     def test_nothing_shows_the_code_when_telegram_fails(self):
         self.login(ASHA)
@@ -242,30 +259,64 @@ class AccountTests(unittest.TestCase):
         telegram.ENV_PATH.write_text("")
         self.assertEqual(TestClient(app).post("/api/auth/code", json=RAVI).json()["step"], "failed")
 
-    def test_blocking_the_bot_means_sharing_the_number_again(self):
-        self.login(ASHA)
-        self.later(minutes=1)
-        self.telegram_error = telegram.TelegramError("blocked", refused=True)
-        client = TestClient(app)
-        sent = client.post("/api/auth/code", json=ASHA).json()
-        self.assertEqual(sent["step"], "connect")
-        self.telegram_error = None
-        self.assertEqual(self.share(client, sent, ASHA), "code")
-        self.assertEqual(self.enter(client, sent, self.last_code()).status_code, 200)
-
-    def test_connecting_and_disconnecting_on_the_profile_page(self):
+    def test_messages_stay_in_atlas_when_disconnected(self):
         client = self.login(ASHA)
-        self.assertTrue(client.get("/api/telegram").json()["linked"])
         client.delete("/api/telegram")
-        self.assertFalse(client.get("/api/telegram").json()["linked"])
         self.limit(client, self.account(client), 1_000)
         self.assertEqual([m["channel"] for m in client.get("/api/messages").json()], ["screen"])
-        own = {"phone_number": "91" + ASHA["phone"], "user_id": int(ASHA["phone"])}
-        client.post("/api/telegram/link")
-        self.receive(5, contact={"phone_number": "91" + RAVI["phone"], "user_id": 5})
-        self.assertFalse(client.get("/api/telegram").json()["linked"])
-        self.receive(own["user_id"], contact=own)
-        self.assertTrue(client.get("/api/telegram").json()["linked"])
+
+    def test_addresses_are_checked_ordered_by_use_and_private(self):
+        asha, ravi = self.login(ASHA), self.login(RAVI)
+        for change in ({"pincode": "41100"}, {"pincode": "011001"}, {"phone": "12345"}, {"line1": " "}, {"city": ""}, {"label": "Castle"}, {"note": "x"}):
+            with self.subTest(change=change):
+                self.assertEqual(asha.post("/api/addresses", json={**ADDRESS, **change}).status_code, 422)
+        home, work = self.address(asha), self.address(asha, label="Work", landmark="Near the park")
+        self.assertEqual([a["address_id"] for a in asha.get("/api/addresses").json()], [work, home])
+        self.assertEqual(asha.post(f"/api/addresses/{home}/use").json()[0]["address_id"], home)
+        self.assertEqual(asha.put(f"/api/addresses/{work}", json={**ADDRESS, "city": "Mumbai"}).json()[0]["city"], "Mumbai")
+        self.assertEqual(ravi.get("/api/addresses").json(), [])
+        for method, path in (("PUT", ""), ("DELETE", ""), ("POST", "/use")):
+            self.assertEqual(ravi.request(method, f"/api/addresses/{home}{path}", json=ADDRESS).status_code, 404)
+        self.assertEqual(len(asha.delete(f"/api/addresses/{home}").json()), 1)
+        for _ in range(profile_store.MAX_ADDRESSES - 1):
+            self.address(asha)
+        self.assertEqual(asha.post("/api/addresses", json=ADDRESS).status_code, 409)
+
+    def test_nothing_is_paid_without_an_own_address(self):
+        asha, ravi = self.login(ASHA), self.login(RAVI)
+        mandate = self.limit(asha, self.account(asha), 5_000).json()["mandate_id"]
+        proposal, before = asha.post("/api/proposals", json={**DEMO_PURCHASE, "mandate_id": mandate}).json(), self.balances(asha)
+        for address_id in (None, "made-up", self.address(ravi)):
+            refused = self.approve(asha, proposal, address_id)
+            self.assertEqual((refused.status_code, refused.json()["detail"]), (409, "Add a delivery address before you pay."))
+        self.assertEqual((self.balances(asha), asha.get("/api/purchases").json()), (before, []))
+        home = self.address(asha)
+        self.assertEqual(self.approve(asha, proposal, home).json()["status"], "approved")
+        asha.put(f"/api/addresses/{home}", json={**ADDRESS, "city": "Mumbai"})
+        self.assertEqual(asha.get("/api/purchases").json()[0]["address"]["city"], "Pune")  # the order keeps its copy
+
+    def test_tracking_runs_to_delivered_and_tells_each_step_once(self):
+        client = self.login(ASHA)
+        mandate = self.limit(client, self.account(client), 5_000).json()["mandate_id"]
+        proposal = client.post("/api/proposals", json={**DEMO_PURCHASE, "mandate_id": mandate}).json()
+        self.approve(client, proposal, self.address(client))
+        self.sent.clear()
+
+        def at(**ago):
+            when = (datetime.now(UTC) - timedelta(**ago)).isoformat()
+            with database.database() as conn:
+                conn.execute("UPDATE deliveries SET placed_at=?", (when,))
+                conn.execute("UPDATE payments SET created_at=?", (when,))
+            tracking.tell_progress()
+            tracking.tell_progress()
+            found = client.get("/api/purchases").json()[0]["tracking"]
+            self.assertTrue(found["simulated"])
+            return found["status"], sum(step["done"] for step in found["steps"]), len(self.sent)
+        self.assertEqual(at(seconds=5), ("ordered", 1, 0))
+        self.assertEqual(at(seconds=40), ("packed", 2, 0))
+        self.assertEqual(at(seconds=100), ("shipped", 3, 1))
+        self.assertIn("nothing is being shipped", self.sent[-1][1])
+        self.assertEqual(at(days=2), ("delivered", 5, 2))  # after a pause, only the latest step
 
     def test_the_bot_token_is_never_in_an_error(self):
         token = "123456789:" + "s" * 35
@@ -276,13 +327,13 @@ class AccountTests(unittest.TestCase):
     def test_a_payment_sends_what_is_left_and_then_a_bill(self):
         client, other = self.login(ASHA), self.login(RAVI)
         mandate = self.limit(client, self.account(client), 10_000).json()["mandate_id"]
-        price = 0
+        price, home = 0, self.address(client, landmark="Near the park")
         for _ in range(2):
             proposal = client.post("/api/proposals", json={**DEMO_PURCHASE, "mandate_id": mandate}).json()
-            client.post(f"/api/proposals/{proposal['proposal_id']}/review", json={"action": "approve"})
+            self.approve(client, proposal, home)
             price = proposal["product"]["price_paise"]
         one, two, left = (messages.rupees(p) for p in (price, 2 * price, 1_000_000 - 2 * price))
-        self.assertEqual({chat for chat, _ in self.sent[-5:]}, {int(ASHA["phone"])})
+        self.assertEqual({chat for chat, _ in self.sent[-5:]}, {OWNER})
         paid, bill = [text for _, text in self.sent[-2:]]
         self.assertTrue(paid.startswith("<b>ATLAS demo: payment done</b>\n"))
         for line in ("Mandate: ₹10,000", f"Spent before: {one}", f"Paid now: {one}", f"Left: {left}", "Not real money."):
@@ -290,7 +341,7 @@ class AccountTests(unittest.TestCase):
         bought = client.get("/api/purchases").json()
         self.assertEqual([(p["mandate_total_paise"], p["mandate_left_paise"]) for p in bought], [(1_000_000, 1_000_000 - 2 * price), (1_000_000, 1_000_000 - price)])
         for line in ("<b>ATLAS DEMO BILL</b>", f"Bill no. {bought[0]['bill_no']}", f"1. {proposal['product']['name']}", f"Seller: {bought[0]['items'][0]['seller']}",
-                     f"1 × {one} = {one}", f"Total: {one}"):
+                     f"1 × {one} = {one}", f"Total: {one}", "Deliver to:", "14 Lake View, Near the park", "Pune, Maharashtra 411001"):
             self.assertIn(line, bill.split("\n"))
         self.assertIn("not an invoice from the seller", bill)
         told = client.get("/api/messages").json()
@@ -302,8 +353,9 @@ class AccountTests(unittest.TestCase):
     def test_the_largest_bill_fits_in_one_message_and_names_cannot_add_markup(self):
         items = [("<b>Bag & more</b> " * 20, "Seller" * 20, "Red" * 50, 5, 9_999_999)] * 20
         with database.database() as conn:
-            messages.record_bill(conn, "someone", number="ATL-1", paid_at=datetime.now(UTC), items=items, account="account ending 0001")
-            body = conn.execute("SELECT body FROM messages").fetchone()[0]
+            messages.record_bill(conn, "someone", number="ATL-1", paid_at=datetime.now(UTC), items=items, account="account ending 0001",
+                                 address={"full_name": "N" * 80, "line1": "A" * 100, "line2": "B" * 100, "landmark": "C" * 60, "city": "D" * 50, "state": "E" * 50, "pincode": "411001"})
+        body = messages.recent("someone")[0]["body"]
         self.assertLess(len(body), 4096)
         telegram.write(5, body)
         self.assertNotIn("<b>Bag", self.sent[-1][1])
@@ -349,7 +401,7 @@ class AccountTests(unittest.TestCase):
         self.assertNotIn("mandate_created", {e["event_type"] for e in ravi.get("/api/audit").json()})
 
         # Asha's payment still works, and only her own money moves.
-        paid = asha.post(f"/api/proposals/{proposal['proposal_id']}/review", json={"action": "approve"}).json()
+        paid = self.approve(asha, proposal, self.address(asha)).json()
         self.assertEqual(paid["status"], "approved")
         price = proposal["product"]["price_paise"]
         self.assertEqual([w["balance_paise"] for w in asha.get("/api/wallet").json()], [2_000_000 - price])
@@ -373,7 +425,7 @@ class AccountTests(unittest.TestCase):
         self.limit(client, savings, 5_000)
         mandate = self.limit(client, current, 5_000).json()["mandate_id"]
         proposal = client.post("/api/proposals", json={**DEMO_PURCHASE, "mandate_id": mandate}).json()
-        client.post(f"/api/proposals/{proposal['proposal_id']}/review", json={"action": "approve"})
+        self.approve(client, proposal, self.address(client))
         after = self.balances(client)
         self.assertEqual(after[savings], before[savings])
         self.assertEqual(after[current], before[current] - proposal["product"]["price_paise"])
@@ -390,7 +442,7 @@ class AccountTests(unittest.TestCase):
                 with bank_store._connect() as conn:  # behind the app's back, so only the check at approval can stop it
                     conn.execute("DELETE FROM bank_accounts WHERE account_id=?" if change == "remove"
                                  else "UPDATE bank_accounts SET account_type='savings' WHERE account_id=?", (account,))
-                result = client.post(f"/api/proposals/{proposal['proposal_id']}/review", json={"action": "approve"}).json()
+                result = self.approve(client, proposal, self.address(client)).json()
                 self.assertEqual(result["status"], "blocked")
                 self.assertIn(reason, result["message"])
                 self.assertEqual({**before, **self.balances(client)}, before)
@@ -438,11 +490,13 @@ class AccountTests(unittest.TestCase):
 
     def test_names_and_phones_are_only_in_the_profile_database_and_not_readable_there(self):
         client = self.login(ASHA)
-        self.limit(client, self.account(client), 1_000)
+        mandate = self.limit(client, self.account(client), 5_000).json()["mandate_id"]
+        self.approve(client, client.post("/api/proposals", json={**DEMO_PURCHASE, "mandate_id": mandate}).json(), self.address(client))
+        self.assertIn("Lake View", client.get("/api/messages").json()[0]["body"])
         token = client.cookies["atlas_session"]
         for file in self.folder.iterdir():
             content = file.read_bytes()
-            for secret in ("Asha", ASHA["phone"], token):
+            for secret in ("Asha", ASHA["phone"], "Lake View", token):
                 self.assertNotIn(secret.encode(), content, f"{secret} in {file.name}")
         with database.database() as conn:
             self.assertTrue(database.verify_audit_chain(conn)["valid"])

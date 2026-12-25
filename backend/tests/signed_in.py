@@ -7,7 +7,7 @@ from atlas import bank_store, database, profile_store
 from atlas.main import app, require_login
 from atlas.service import AtlasService
 
-USER, ACCOUNT = "test-user", "test-account"
+USER, ACCOUNT, HOME = "test-user", "test-account", "test-address"
 
 
 def user_service(test) -> AtlasService:
@@ -18,6 +18,11 @@ def user_service(test) -> AtlasService:
         test.addCleanup(path.stop)
     bank_store.initialize_bank_store()
     profile_store.initialize_profile_store()
+    with profile_store._connect() as conn:
+        conn.execute("INSERT OR IGNORE INTO profiles VALUES (?,'x',x'00','2026-01-01','2026-01-01')", (USER,))
+        address = {"full_name": "Test User", "phone": "9000000001", "line1": "1 Test Street", "line2": "", "landmark": "", "city": "Pune",
+                   "state": "Maharashtra", "pincode": "411001", "label": "Home"}
+        conn.execute("INSERT OR IGNORE INTO addresses VALUES (?,?,?,'2026-01-01')", (HOME, USER, profile_store.seal(address)))
     with bank_store._connect() as conn:
         conn.execute("INSERT OR IGNORE INTO bank_accounts VALUES (?,?,'HDFC Bank','current','000000000001','DEMO0000001','2026-01-01')", (ACCOUNT, USER))
     with database.database() as conn:

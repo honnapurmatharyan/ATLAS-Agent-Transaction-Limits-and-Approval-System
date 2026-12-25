@@ -30,46 +30,31 @@ export function Toasts({ check, notice }: { check: number; notice: Notice | null
   </div>)}</div>
 }
 
-export type BotLink = { bot: string | null; url: string | null; qr: string | null }
+type Person = { person_id: string; name: string; username: string | null }
+type Status = { bot: string | null; linked: boolean; people: Person[] }
 
-/** How to share a phone number with the bot, from the phone or from this computer. */
-export function OpenBot({ link }: { link: BotLink }) {
-  return <div className="open-bot">
-    {link.qr && <img src={link.qr} alt="" width="132" height="132" />}
-    <ol>
-      <li>Scan this with your phone’s camera, or <a href={link.url ?? undefined} target="_blank" rel="noreferrer">open @{link.bot}</a>.</li>
-      <li>Press <b>Start</b>.</li>
-      <li>Press <b>Share my phone number</b>.</li>
-    </ol>
-  </div>
-}
-
-type Status = BotLink & { linked: boolean }
-
+/** One chat gets everything. Anyone can write to a bot, so the person says which account is theirs. */
 function Telegram() {
   const [status, setStatus] = useState<Status | null>(null)
-  const [waiting, setWaiting] = useState(false)
   const [error, setError] = useState('')
-  const check = useCallback(() => send<Status>('GET', '/telegram').then(now => { setStatus(now); if (now.linked) setWaiting(false) }).catch(() => undefined), [])
+  const check = useCallback(() => send<Status>('GET', '/telegram').then(setStatus).catch(() => undefined), [])
+  const looking = Boolean(status && status.bot && !status.linked)
+  useEffect(() => { check() }, [check])
   useEffect(() => {
-    check()
-    window.addEventListener('focus', check)
-    return () => window.removeEventListener('focus', check)
-  }, [check])
-  useEffect(() => { // until the number is shared with the bot
-    if (!waiting) return
-    const timer = window.setInterval(check, 3000)
+    if (!looking) return
+    const timer = window.setInterval(check, 4000)
     return () => window.clearInterval(timer)
-  }, [waiting, check])
-  const connect = () => { setError(''); send<Status>('POST', '/telegram/link').then(now => { setStatus(now); setWaiting(true) }).catch(e => setError(e.message)) }
+  }, [looking, check])
+  const change = (method: string, path: string, body?: unknown) => { setError(''); send(method, path, body).catch(e => setError(e.message)).finally(check) }
 
   if (!status) return null
   return <div className="telegram">
-    {status.linked ? <><p><b>Telegram is connected.</b> Login codes, payment messages and bills go there.</p>
-      <button className="link" type="button" onClick={() => send('DELETE', '/telegram').then(check).catch(e => setError(e.message))}>Disconnect</button></>
-      : waiting ? <OpenBot link={status} />
-        : status.bot ? <><p>Get your payment messages and bills on Telegram.</p><button className="button" type="button" onClick={connect}>Connect Telegram</button></>
-          : <p>ATLAS cannot reach your Telegram bot. Check the internet. If you never set one up, open <b>Connect Telegram</b> in the ATLAS folder on this laptop.</p>}
+    {status.linked ? <><p><b>Telegram is connected.</b> Login codes, payments, bills and order updates go there.</p>
+      <button className="link" type="button" onClick={() => change('DELETE', '/telegram')}>Disconnect</button></>
+      : !status.bot ? <p>ATLAS cannot reach your Telegram bot. Check the internet.</p>
+        : status.people.length ? <><p>Which one is you?</p><ul className="people">{status.people.map(p => <li key={p.person_id}><span><b>{p.name}</b>{p.username && <small>@{p.username}</small>}</span>
+          <button className="button" type="button" onClick={() => change('POST', '/telegram/connect', { person_id: p.person_id })}>This is me</button></li>)}</ul></>
+          : <p>Open <a href={`https://t.me/${status.bot}`} target="_blank" rel="noreferrer">@{status.bot}</a> in Telegram and press <b>Start</b>. Your name then shows up here.</p>}
     {error && <p className="warning" role="alert">{error}</p>}
   </div>
 }

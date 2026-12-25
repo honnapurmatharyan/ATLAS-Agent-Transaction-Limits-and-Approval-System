@@ -3,7 +3,7 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useSta
 import App from './App'
 import Card from './Card'
 import { leaning } from './depth'
-import Messages, { type BotLink, OpenBot } from './Messages'
+import Messages from './Messages'
 import './shop.css'
 import Select from './Select'
 
@@ -12,8 +12,7 @@ export type Me = { full_name: string; phone: string; created_at: string; bank_ac
 export type Account = { me: Me; reload: () => Promise<void>; logOut: () => Promise<void> }
 
 const API = '/api'
-type LoginStep = 'connect' | 'code' | 'failed' | 'ended'
-type LoginCode = BotLink & { challenge: string; resend_in: number; step: LoginStep }
+type LoginCode = { challenge: string; resend_in: number; step: 'code' | 'connect' | 'failed' }
 type Bank = { name: string; group: string; also: string }
 const NOT_RUNNING = 'ATLAS is not running. Start it, then try again.'
 
@@ -88,15 +87,6 @@ function Login({ onIn }: { onIn: (me: Me) => void }) {
     const timer = window.setTimeout(() => setWait(wait - 1), 1000)
     return () => window.clearTimeout(timer)
   }, [wait])
-  useEffect(() => { // until the number is shared with the bot
-    if (sent?.step !== 'connect') return
-    const { challenge } = sent
-    const timer = window.setInterval(() => {
-      send<{ step: LoginStep }>('POST', '/auth/code/status', { challenge })
-        .then(({ step }) => setSent(now => now?.challenge === challenge && now.step === 'connect' && step !== 'connect' ? { ...now, step } : now)).catch(() => undefined)
-    }, 2500)
-    return () => window.clearInterval(timer)
-  }, [sent])
   const askForCode = () => run(async () => {
     const next = await send<LoginCode>('POST', '/auth/code', { full_name: name, phone })
     setSent(next); setCode(''); setWait(next.resend_in)
@@ -107,25 +97,18 @@ function Login({ onIn }: { onIn: (me: Me) => void }) {
     else run(async () => onIn(await send<Me>('POST', '/auth/login', { challenge: sent.challenge, code })))
   }
   const again = <div className="code-links"><button className="link" type="button" disabled={busy || wait > 0} onClick={askForCode}>{wait > 0 ? `New code in ${wait} s` : 'Send a new code'}</button><button className="link" type="button" onClick={() => setSent(null)}>Change number</button></div>
-  if (sent?.step === 'connect') return <Room>
-    <h1>Connect Telegram</h1>
-    <OpenBot link={sent} />
-    <p className="small" role="status">Your code then comes to that chat. You do this once.</p>
-    {error && <p className="warning" role="alert">{error}</p>}
-    <button className="link" type="button" onClick={() => setSent(null)}>Change number</button>
-  </Room>
   if (sent) return <Room>
     <h1>Enter your code</h1>
-    {sent.step === 'code' && <p className="small" role="status">We sent a 6-digit code to the Telegram account of +91 {phone}.</p>}
+    {sent.step === 'code' && <p className="small" role="status">We sent a 6-digit code to your Telegram.</p>}
     {sent.step === 'failed' && <p className="warning" role="alert">Telegram could not be reached, so no code was sent. Check the internet and send a new code.</p>}
-    {sent.step === 'ended' && <p className="warning" role="alert">That took too long. Send a new code.</p>}
+    {sent.step === 'connect' && <p className="warning" role="alert">No Telegram chat is connected yet, so no code was sent. Get one from ATLAS login help, then connect Telegram on your account page.</p>}
     <form className="fields" onSubmit={submit}>
       <label>Login code<input key={sent.challenge} className="code-input" autoFocus required inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} /></label>
       {error && <p className="warning" role="alert">{error}</p>}
       <button className="button gold-button" type="submit" disabled={busy || code.length !== 6}>{busy ? 'Opening…' : 'Log in'}</button>
       {again}
     </form>
-    {sent.step === 'failed' && <p className="small">Is this your laptop? Open <b>ATLAS login help</b> in the ATLAS folder to get a code.</p>}
+    {sent.step !== 'code' && <p className="small">Is this your laptop? Open <b>ATLAS login help</b> in the ATLAS folder to get a code.</p>}
   </Room>
   return <Room>
     <h1>Log in</h1>
@@ -135,7 +118,7 @@ function Login({ onIn }: { onIn: (me: Me) => void }) {
       {error && <p className="warning" role="alert">{error}</p>}
       <button className="button gold-button" type="submit" disabled={busy}>{busy ? 'One moment…' : 'Get a code'}</button>
     </form>
-    <p className="small">Use the number of your Telegram account. A new number starts a new profile.</p>
+    <p className="small">Your code comes to your Telegram. A new number starts a new profile.</p>
   </Room>
 }
 
@@ -213,7 +196,7 @@ function FirstBank({ me, reload, logOut, onDone }: Account & { onDone: () => voi
   </>
 }
 
-export function ProfilePage({ me, reload, logOut, limit }: Account & { limit?: ReactNode }) {
+export function ProfilePage({ me, reload, logOut, limit, addresses }: Account & { limit?: ReactNode; addresses?: ReactNode }) {
   const [name, setName] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const { busy, error, run } = useSend()
@@ -241,6 +224,7 @@ export function ProfilePage({ me, reload, logOut, limit }: Account & { limit?: R
     {error && <p className="warning" role="alert">{error}</p>}
     {adding ? <BankForm holder={me.full_name} onAdded={async () => { await reload(); setAdding(false) }} onCancel={() => setAdding(false)} />
       : <button className="button" type="button" onClick={() => setAdding(true)}>Add a bank account</button>}
+    {addresses}
     <Messages />
   </section>
 }

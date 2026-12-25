@@ -64,11 +64,12 @@ With the ATLAS Cart Capture extension installed, clicking **Add to cart** on a t
 
 ## Log in
 
-Log in with a name and phone number, then a 6-digit code that arrives in the Telegram account of that number. A new number starts a new profile with its own bank accounts, spending limits and payments; the first person to log in keeps the wallet and history from before logins existed, on their first savings account. The first page after that is adding a bank account, and more can be added from the profile page (the initial at the top right).
+Log in with a name and phone number, then a 6-digit code that arrives in your Telegram. A new number starts a new profile with its own bank accounts, spending limits and payments; the first person to log in keeps the wallet and history from before logins existed, on their first savings account. The first page after that is adding a bank account, and more can be added from the profile page (the initial at the top right).
 
 - **The bank accounts are demo accounts.** You choose a real bank's name from a searchable list, and ATLAS makes up the number. Nothing is linked to the bank, and there is nowhere to type a real account number.
 - **Each account has its own demo money and spending limit.** A savings account can have a limit of up to ₹10,000 and a current account up to ₹50,000. **Pay from** on the profile page and in the cart, or picking a card on the demo money page, chooses the account; the spending limit is set on the profile page too.
-- **Codes, payment messages and bills come through Telegram, free.** Make a bot with @BotFather, open `Connect Telegram.cmd` in the ATLAS folder and paste the bot's token there (it is saved only in `backend/.env`). The first time a number logs in, the page shows a QR code for the bot: press **Start**, then **Share my phone number**, and the code arrives. If Telegram cannot be used, press **Get a code** and then open `ATLAS login help.cmd` in the ATLAS folder; it shows the code on this laptop only.
+- **Codes, payment messages, bills and order updates come to one Telegram chat, free.** Make a bot with @BotFather, open `Connect Telegram.cmd` in the ATLAS folder and paste the bot's token there (it is saved only in `backend/.env`). Press **Start** in the bot once, then press **This is me** on the ATLAS account page. From then on everything goes to that chat, whichever number logs in. If Telegram cannot be used, press **Get a code** and then open `ATLAS login help.cmd` in the ATLAS folder; it shows the code on this laptop only.
+- **A delivery address is needed before paying**, and each paid order can be followed until it is delivered. The delivery is simulated and takes 5 minutes; nothing is shipped.
 - Profiles, bank accounts, and shopping and payments are kept in three separate databases in `backend/data`: `atlas_profile.sqlite3`, `atlas_bank.sqlite3` and `atlas.sqlite3`.
 
 ## Current local security flow

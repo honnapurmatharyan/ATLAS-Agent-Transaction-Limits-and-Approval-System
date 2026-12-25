@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from atlas import database
 from atlas.schemas import MandateCreate, PurchaseIntent, PurchaseRequest
 from atlas.seller_trust import assess_url, label_results
-from signed_in import user_service
+from signed_in import HOME, user_service
 
 
 class SellerLabelTests(unittest.TestCase):
@@ -112,7 +112,7 @@ class SellerPolicyTests(unittest.TestCase):
         proposal = self.service.create_proposal(self.request(mandate, cid))
         self.assertEqual(proposal.policy_status, "pending_review")
         self.assertEqual(proposal.product.seller_trust, "unknown")
-        self.assertEqual(self.service.review(proposal.proposal_id, "approve").status, "approved")
+        self.assertEqual(self.service.review(proposal.proposal_id, "approve", HOME).status, "approved")
 
     def test_unknown_seller_not_in_mandate_is_blocked(self):
         mandate = self.mandate(["www.amazon.in"])
@@ -125,7 +125,7 @@ class SellerPolicyTests(unittest.TestCase):
         proposal = self.service.create_proposal(self.request(mandate, self.candidate("www.smallbags.in")))
         self.assertEqual(proposal.policy_status, "pending_review")
         with patch("atlas.policy.seller_tier", return_value="blocked"):
-            result = self.service.review(proposal.proposal_id, "approve")
+            result = self.service.review(proposal.proposal_id, "approve", HOME)
         self.assertEqual(result.status, "blocked")
         self.assertIn("SELLER_BLOCKED_LOOKALIKE_OR_UNSAFE", result.message)
 
