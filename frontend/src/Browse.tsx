@@ -2,10 +2,9 @@ import { type FormEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo,
 
 export type BrowseItem = { item_id: string; name: string; url: string; seller: string; image_url?: string | null; indicative_price_paise?: number | null }
 type CategoryData = { category: string; items: BrowseItem[]; fetched_at: string | null }
-type Cover = { category: string; item_count: number; image_url: string | null }
 
 // Shop order: what people browse most comes first. Keys match backend/atlas/categories.py.
-const CATEGORIES: { key: string; label: string; icon: string }[] = [
+export const CATEGORIES: { key: string; label: string; icon: string }[] = [
   { key: 'phone', label: 'Phones', icon: 'M8 2h8a1.5 1.5 0 0 1 1.5 1.5v17A1.5 1.5 0 0 1 16 22H8a1.5 1.5 0 0 1-1.5-1.5v-17A1.5 1.5 0 0 1 8 2ZM11 19h2' },
   { key: 'laptop', label: 'Laptops', icon: 'M5 5h14v10H5zM2 19h20l-2-4H4z' },
   { key: 'headphones', label: 'Headphones', icon: 'M4 15v-3a8 8 0 0 1 16 0v3M4 14h3v6H5a1 1 0 0 1-1-1zM20 14h-3v6h2a1 1 0 0 0 1-1z' },
@@ -21,7 +20,7 @@ const CATEGORIES: { key: string; label: string; icon: string }[] = [
 ]
 const WALLET_PAISE = 2_000_000
 const rupees = (paise: number) => `₹${Math.round(paise / 100).toLocaleString('en-IN')}`
-const hashFor = (key: string) => `#/c/${key.replace(' ', '-')}`
+export const hashFor = (key: string) => `#/c/${key.replace(' ', '-')}`
 
 export const productHash = (category: string, id: string) => `#/p/${category.replace(' ', '-')}/${id}`
 
@@ -77,36 +76,17 @@ export function Photo({ url, icon, lazy }: { url?: string | null; icon: string; 
   return <span className="photo"><img src={url} alt="" loading={lazy ? 'lazy' : 'eager'} referrerPolicy="no-referrer" onError={() => setFailed(true)} /></span>
 }
 
-export function CategoryBar({ active, home }: { active: string | null; home: boolean }) {
-  const bar = useRef<HTMLElement>(null)
-  useEffect(() => {
-    // On a phone the bar scrolls sideways: keep the open category in view.
-    const link = bar.current?.querySelector<HTMLElement>('[aria-current]')
-    if (bar.current && link) bar.current.scrollLeft = link.offsetLeft - (bar.current.clientWidth - link.offsetWidth) / 2
-  }, [active])
-  return <nav ref={bar} className="cat-bar" aria-label="Shop by category">
-    <a href="#/" aria-current={home ? 'page' : undefined}>Home</a>
-    {CATEGORIES.map(c => <a key={c.key} href={hashFor(c.key)} aria-current={active === c.key ? 'page' : undefined}>{c.label}</a>)}
-  </nav>
-}
-
-export function CategoryGrid({ api }: { api: string }) {
-  const [covers, setCovers] = useState<Record<string, Cover>>({})
-  useEffect(() => {
-    // Reads saved products only; it never starts a search.
-    fetch(`${api}/browse`).then(r => r.ok ? r.json() : []).then((rows: Cover[]) => setCovers(Object.fromEntries(rows.map(r => [r.category, r])))).catch(() => undefined)
-  }, [api])
-  return <section className="cat-section" aria-labelledby="cat-title">
-    <h2 id="cat-title">Shop by category</h2>
-    <div className="cat-grid">{CATEGORIES.map(c => <a className="cat-tile" key={c.key} href={hashFor(c.key)}>
-      <Photo key={covers[c.key]?.image_url ?? 'icon'} url={covers[c.key]?.image_url} icon={c.icon} />
-      <b>{c.label}</b>
-    </a>)}</div>
-  </section>
-}
-
 // Kept for the visit, so going back to a category is instant.
 const opened = new Map<string, CategoryData>()
+
+/** Random order, in place. */
+export function shuffle<T>(list: T[]): T[] {
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]]
+  }
+  return list
+}
 
 type Card = BrowseItem & { from: string }
 type Section = { title: string | null; cards: Card[] }
@@ -119,11 +99,7 @@ function shuffled(cards: Card[]): Card[] {
   for (const card of cards) stores.set(card.seller, [...(stores.get(card.seller) ?? []), card])
   const placed: { at: number; card: Card }[] = []
   for (const group of stores.values()) {
-    for (let i = group.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [group[i], group[j]] = [group[j], group[i]]
-    }
-    group.forEach((card, i) => placed.push({ at: (i + Math.random()) / group.length, card }))
+    shuffle(group).forEach((card, i) => placed.push({ at: (i + Math.random()) / group.length, card }))
   }
   return placed.sort((a, b) => a.at - b.at).map(p => p.card)
 }

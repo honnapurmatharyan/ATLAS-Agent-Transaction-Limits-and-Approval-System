@@ -42,9 +42,13 @@ npm run dev
 
 Frontend: http://localhost:5173
 
+## The Christmas and New Year look
+
+The snow scene behind every page (`frontend/src/scene3d.ts`) is drawn in the browser with the `three` package, from shapes made in code. The still parts are drawn once and only moving parts are redrawn, so it runs on laptop graphics. People who turn on reduced motion get a still picture. The "2027" balloons are fixed in that file (`['2', '0', '2', '7']`), as is the "Start 2027" heading in `Clusters.tsx`. The category menu is the glass pill at the top (`Island.tsx`), and the festive styles are in `festive.css`.
+
 ## Browse by category
 
-The home page has 12 categories (phones, laptops, headphones, watches, shoes, backpacks, tablets, speakers, power banks, mice, keyboards, monitors). Opening one shows real products from several trusted Indian stores (Flipkart, Reliance Digital, JioMart, Tata CLiQ, Amazon India, Myntra, AJIO and Noise, depending on the category) with photo and price, without typing a search. Products are in a new random order on every visit, with the stores mixed. The page never ends: after the category's own products it continues with products from the other categories, then starts again in a new order. "Price not known" means ATLAS could not read that product's own price for certain, which is always the case for Amazon. Products are saved locally, so pages open instantly and do not use up the search limit; scrolling never searches, and products refresh in the background when they are more than 14 days old. **Add to cart** opens the ATLAS Pay simulation directly. A new copy of ATLAS needs `TAVILY_API_KEY` to load categories the first time.
+The home page shows products grouped by category and price, and the glass menu at the top opens all 12 categories (phones, laptops, headphones, watches, shoes, backpacks, tablets, speakers, power banks, mice, keyboards, monitors). Opening one shows real products from several trusted Indian stores (Flipkart, Reliance Digital, JioMart, Tata CLiQ, Amazon India, Myntra, AJIO and Noise, depending on the category) with photo and price, without typing a search. Products are in a new random order on every visit, with the stores mixed. The page never ends: after the category's own products it continues with products from the other categories, then starts again in a new order. "Price not known" means ATLAS could not read that product's own price for certain, which is always the case for Amazon. Products are saved locally, so pages open instantly and do not use up the search limit; scrolling never searches, and products refresh in the background when they are more than 14 days old. **Add to cart** opens the ATLAS Pay simulation directly. A new copy of ATLAS needs `TAVILY_API_KEY` to load categories the first time.
 
 ## Add to cart on a real store (browser extension)
 

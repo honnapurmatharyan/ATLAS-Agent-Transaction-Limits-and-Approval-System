@@ -1,0 +1,106 @@
+/* Christmas and New Year. Loaded after style.css. The 3D scene is scene3d.ts; this is everything in front of it.
+   Glass is used only for what floats over the scene: the island, the login form, the limit and the chat button. */
+:root{
+  --night:#14090d;--glass:rgba(38,17,24,.46);--edge:rgba(255,240,225,.2);--pine:#1f4a37;
+  --spring:linear(0,.009,.035 2.1%,.141,.281 6.7%,.723 12.9%,.938 16.7%,1.017,1.077,1.121,1.149 24.3%,1.159,1.163,1.161,1.154 29.9%,1.129 32.8%,1.051 39.6%,1.017 43.1%,.991,.977 51%,.974 53.8%,.975 57.1%,.997 69.8%,1.003 76.9%,1.004 83.8%,1);
+  --snowcap:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 34' preserveAspectRatio='none'%3E%3Cpath d='M0 12C20 2 48 7 74 5s46-7 78-3 52 1 78 2 50-2 70 8v6c-8 1-9 10-17 10s-8-8-18-8-10 13-19 13-8-10-20-10-14 5-24 5-10-6-22-6-10 9-20 9-10-9-23-9-12 15-21 15-9-12-21-12-13 6-22 6-9-7-20-7-10 10-18 10-9-9-17-9-12 6-20 5C5 25 6 18 0 18Z' fill='%23cdbfc6'/%3E%3Cpath d='M0 10C20 0 48 5 74 3s46-5 78-2 52 0 78 1 50-1 70 8v5c-8 1-9 9-17 9s-8-8-18-8-10 12-19 12-8-9-20-9-14 4-24 4-10-5-22-5-10 8-20 8-10-8-23-8-12 14-21 14-9-11-21-11-13 5-22 5-9-6-20-6-10 9-18 9-9-8-17-8-12 5-20 4C5 22 6 15 0 15Z' fill='%23fffaf6'/%3E%3C/svg%3E");
+}
+html{background:var(--night)}body{background:none} /* the scene is behind the body */
+
+/* The scene, fixed behind everything */
+.scene{position:fixed;inset:0;z-index:-1;background:linear-gradient(#0f070a,#2b0b16 45%,#4a1526)}
+.scene canvas{display:block;width:100%;height:100%;opacity:0;transition:opacity .9s}.scene canvas.ready{opacity:1}
+.scene::after{content:'';position:absolute;inset:0;background:var(--night);opacity:0;transition:opacity .6s}
+[data-scene=home] .scene::before{content:'';position:absolute;inset:0;z-index:1;background:linear-gradient(90deg,rgba(20,9,13,.72),rgba(20,9,13,.35) 38%,transparent 60%)}
+[data-scene=page] .scene::after{opacity:.82}
+body:has(.page.account) .scene::after{opacity:.6}
+
+/* Header */
+.top{position:relative;z-index:10;height:84px;padding-top:0;padding-bottom:0}
+.wordmark,.wallet-button,.top>.link{text-shadow:0 1px 10px rgba(20,9,13,.7)}
+.wallet-button{color:var(--bone)}
+.me{background:var(--glass);backdrop-filter:blur(14px)}
+
+/* The island */
+.island-place{position:fixed;top:18px;left:0;right:0;z-index:31;display:flex;justify-content:center;align-items:flex-start;pointer-events:none}
+.island{interpolate-size:allow-keywords;flex:none;width:max-content;max-width:calc(100vw - 24px);height:48px;overflow:hidden;pointer-events:auto;border-radius:24px;
+  background:linear-gradient(160deg,rgba(255,246,236,.2),rgba(255,246,236,.06) 45%,rgba(140,28,51,.2)),rgba(24,11,16,.42);
+  backdrop-filter:blur(22px) saturate(170%);
+  box-shadow:inset 0 0 0 1px var(--edge),inset 0 1px 0 rgba(255,255,255,.35),0 10px 34px rgba(8,2,5,.45);
+  transition:width .62s var(--spring),height .62s var(--spring),border-radius .4s}
+.island.open{width:min(840px,calc(100vw - 24px));height:auto;border-radius:32px;background:linear-gradient(160deg,rgba(255,246,236,.16),rgba(255,246,236,.04) 45%,rgba(140,28,51,.22)),rgba(24,11,16,.74)}
+.island>button{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;height:48px;padding:0 20px;background:none;border:0;white-space:nowrap}
+.island>button b{font-weight:600}.island>button span{padding-left:12px;border-left:1px solid var(--edge);color:var(--gold)}
+.island>button:focus-visible,.island a:focus-visible{outline-offset:-4px;border-radius:22px}
+.island svg{flex:none;width:22px;height:22px;fill:none;stroke:var(--gold);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.island-menu{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;width:min(840px,calc(100vw - 24px));margin-right:calc(-1*min(840px,100vw - 24px));padding:4px 14px 16px;opacity:0;transition:opacity .15s}
+.island.open .island-menu{opacity:1;transition:opacity .3s .12s}
+.island-menu a{display:grid;justify-items:center;gap:8px;padding:14px 4px 12px;border-radius:18px;color:var(--bone);font-size:14px;text-decoration:none;white-space:nowrap}
+.island-menu svg{width:28px;height:28px;stroke-width:1.3}
+.island-menu a:hover{background:rgba(255,246,236,.12)}.island-menu a[aria-current]{background:var(--gold);color:#1a1408}.island-menu a[aria-current] svg{stroke:#1a1408}
+
+/* The opening */
+.hero{display:flex;flex-direction:column;justify-content:center;min-height:clamp(380px,calc(100vh - 330px),640px);padding:0 0 20px}
+.hero h1{font:400 clamp(44px,5.6vw,80px)/1.04 var(--display);text-shadow:0 2px 26px rgba(20,9,13,.55)}
+.hero form{display:flex;width:min(460px,100%);margin-top:32px;border-radius:14px;background:rgba(20,9,13,.62);backdrop-filter:blur(18px);box-shadow:inset 0 0 0 1px var(--gold),0 14px 40px rgba(8,2,5,.4);overflow:hidden}
+.hero form:focus-within{outline:2px solid var(--gold);outline-offset:3px}
+.hero input{flex:1;min-width:0;height:58px;padding:0 20px;background:none;border:0;font-size:17px;outline:none}.hero input::placeholder{color:#cdbfb4}
+.hero form button{padding:0 28px;background:var(--gold);color:#1a1408;border:0;font-weight:600}.hero form button:hover{background:#dcb970}
+
+/* The limit, as a strip of glass at the foot of the scene */
+.home>.limit{position:relative;margin:0 0 34px;padding:16px 24px;border:0;border-radius:16px;color:var(--bone);background:rgba(24,11,16,.66);backdrop-filter:blur(18px);box-shadow:inset 0 0 0 1px var(--edge)}
+
+/* From here down the products cover the scene */
+.shop{position:relative;isolation:isolate}
+.shop::before{content:'';position:absolute;z-index:-1;inset:150px calc(50% - 50vw) 0;background:linear-gradient(transparent,var(--night) 260px)}
+
+/* Clusters */
+.clusters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:30px 18px}
+.cluster{position:relative;display:flex;flex-direction:column;padding:32px 18px 18px;border-radius:14px;background:#2a1219;box-shadow:0 18px 40px rgba(8,2,5,.45)}
+.cluster:nth-child(3n+1){background:#1a3529}.cluster:nth-child(5n+3){background:#3d121e}
+.cluster.wide{grid-column:span 2}.cluster.waiting{min-height:420px}
+.cluster::before,.strip::before{content:'';position:absolute;top:-9px;left:-4px;right:-4px;height:30px;background:var(--snowcap) 0 0/300px 100%;border-radius:12px 12px 0 0;filter:drop-shadow(0 3px 4px rgba(8,2,5,.4));pointer-events:none}
+.cluster:nth-child(even)::before{background-position:-130px 0}.cluster:nth-child(3n)::before{background-position:-210px 0}
+.cluster h2,.strip h2{font:400 22px/1.2 var(--display)}
+.picks{display:grid;grid-template-columns:1fr 1fr;gap:14px 12px;margin:16px 0}
+.pick{display:block;min-width:0;color:var(--bone);text-decoration:none}
+.pick .photo{aspect-ratio:1;padding:10px;border-radius:9px}.pick .photo img{transition:transform .3s}.pick:hover .photo img{transform:scale(1.07)}
+.pick>span:not(.photo){display:block;margin-top:8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:14px;color:#d9cdc2}
+.pick:hover>span:not(.photo){text-decoration:underline}
+.pick b{color:#e6c37b;font-weight:600}
+.see{margin-top:auto;align-self:start;color:var(--bone);font-size:14px}.see:hover{color:#e6c37b}
+.wide .picks{grid-template-columns:2fr 1fr 1fr}.wide .pick:first-child{grid-row:span 2;display:flex;flex-direction:column}.wide .pick:first-child .photo{flex:1;aspect-ratio:auto;padding:20px;min-height:0}.wide .pick:first-child .photo img{position:static}
+.strip{position:relative;margin:34px 0;padding:32px 0 18px 18px;border-radius:14px;background:var(--wine);box-shadow:0 18px 40px rgba(8,2,5,.45)}
+.strip::before{background-position:-60px 0}
+.strip-row{display:grid;grid-auto-flow:column;grid-auto-columns:158px;gap:14px;margin-top:16px;padding:0 18px 8px 0;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#b98a92 transparent}
+.strip .pick>span:not(.photo){color:#f0dcdc}.strip .pick b{color:#f2d391}
+footer{border-color:#3d2229}
+
+/* Logging in: a pane of glass in the snow */
+.room{place-items:center start;padding:32px max(24px,calc((100vw - 1200px)/2));background:none}
+.arch{width:min(420px,100%);min-height:0;padding:58px 40px 28px;gap:14px;border-radius:210px 210px 28px 28px;background:linear-gradient(170deg,rgba(255,246,236,.13),rgba(140,28,51,.14)),rgba(24,11,16,.56);backdrop-filter:blur(20px) saturate(150%);box-shadow:inset 0 0 0 1px var(--edge),0 30px 80px rgba(8,2,5,.5)}
+.arch::before{inset:-10px;border:1.5px solid var(--gold);border-radius:220px 220px 38px 38px}
+.arch .small{color:#d9cdc2}.arch .fields>label{color:var(--bone)}
+.arch .fields>label input:not(.phone input),.arch .phone{background:rgba(20,9,13,.6);border-color:var(--edge)}
+
+/* Other pages, over the dimmed scene */
+.checkout,.item-card,.bank-form,.bank-card{background:#241319}.photo-icon{background:#38202a}
+.chat-open{background:rgba(125,27,47,.72);backdrop-filter:blur(16px);box-shadow:0 10px 30px rgba(8,2,5,.45)}
+.chat,.ap-window{background:#1f1015}
+
+@media(max-width:1000px){.clusters{grid-template-columns:repeat(2,minmax(0,1fr))}.island-menu{grid-template-columns:repeat(4,1fr)}}
+@media(max-width:760px){
+  .top{height:68px}
+  .island-place{top:auto;bottom:18px;align-items:flex-end;padding-right:72px} /* near the thumb, beside the chat button */
+  .island-place:has(.open){padding-right:0}
+  .island-menu{grid-template-columns:repeat(3,1fr);padding:2px 8px 12px}.island-menu a{padding:11px 2px;font-size:13px}
+  .hero{justify-content:flex-start;min-height:min(600px,calc(100vh - 190px));padding-top:26px}.hero h1{font-size:42px}.hero form{margin-top:20px}.hero form button{padding:0 20px}
+  .home>.limit{padding:14px 16px;margin-bottom:28px}
+  .clusters{gap:26px 12px}.cluster{padding:28px 12px 14px}.cluster h2,.strip h2{font-size:19px}.picks{gap:12px 8px;margin:12px 0}.pick .photo{padding:7px}.pick>span:not(.photo){font-size:13px;margin-top:6px}
+  .wide .picks{grid-template-columns:1fr 1fr}.wide .pick:first-child{grid-row:auto;grid-column:1/-1}.wide .pick:first-child .photo{aspect-ratio:1.6;flex:none}
+  .strip-row{grid-auto-columns:128px}
+  .room{place-items:end center;padding:24px 18px 26px}.arch{padding:60px 28px 26px}
+}
+@media(max-width:760px){[data-scene=home] .scene::before{background:linear-gradient(rgba(20,9,13,.6),transparent 55%)}}
+@media(max-width:420px){.clusters{grid-template-columns:1fr}.cluster:not(.wide) .picks{grid-template-columns:repeat(4,38%);overflow-x:auto;scrollbar-width:none}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}

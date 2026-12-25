@@ -1,9 +1,12 @@
 import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { type AddToCart, CategoryBar, CategoryGrid, CategoryPage, ProductPage, tidy, useRoute } from './Browse'
+import { type AddToCart, CategoryPage, ProductPage, tidy, useRoute } from './Browse'
 import AtlasPay, { type AtlasPayView, type MandateDraft } from './AtlasPay'
 import Chat from './Chat'
 import { type Account, PayFrom, ProfilePage, accountLabel } from './Account'
 import Hero from './Hero'
+import Clusters from './Clusters'
+import { setScene } from './Festive'
+import Island from './Island'
 
 type Product = { product_id: string; name: string; category: string; seller: string; price_paise: number; source_candidate_id?: string | null; source_url?: string | null; allowlisted_site?: string | null; selected_options?: string | null; simulation_only?: boolean }
 type Proposal = { proposal_id: string; mandate_id: string; product: Product; policy_status: string; reason_codes: string[] }
@@ -69,6 +72,10 @@ export default function App({ account }: { account: Account }) {
   const available = customer ? Math.floor(customer.available_paise / 100) : 0
   const total = typedTotal ?? String(Math.min(cap, available))
   const perItem = typedPerItem ?? total
+
+  const atHome = !route.category && !route.profile
+  useEffect(() => { setScene(atHome ? 'home' : 'page') }, [atHome])
+  useEffect(() => () => setScene('login'), []) // logged out
 
   // A new page starts at the top, and going back returns to the same place, unless a product was just chosen.
   useLayoutEffect(() => {
@@ -292,12 +299,12 @@ export default function App({ account }: { account: Account }) {
       <button className="wallet-button" type="button" onClick={() => setPayView({ kind: 'wallet' })}><b>{customer ? inr(customer.balance_paise) : 'Wallet'}</b> demo money</button>
       <a className="me" href="#/profile" aria-label="Your profile" aria-current={route.profile ? 'page' : undefined}>{[...account.me.full_name][0].toUpperCase()}</a>
     </header>
-    <CategoryBar active={route.category} home={!route.category && !route.profile} />
+    <Island active={route.category} home={atHome} />
     <main className="page">
       {route.profile && <ProfilePage {...account} />}
       {route.product && <ProductPage key={route.product} api={API} category={route.category!} id={route.product} back={route.listing} onAdd={addToCart} />}
-      {route.listing ? <div hidden={Boolean(route.product)}><CategoryPage key={route.listing} api={API} category={route.listing} onAdd={addToCart} /></div> : <div hidden={Boolean(route.product) || route.profile}>
-        <Hero api={API} onAsk={text => setAsked({ text })} />
+      {route.listing ? <div hidden={Boolean(route.product)}><CategoryPage key={route.listing} api={API} category={route.listing} onAdd={addToCart} /></div> : <div className="home" hidden={Boolean(route.product) || route.profile}>
+        <Hero onAsk={text => setAsked({ text })} />
         <section className="limit" aria-label="Spending limit">
           <PayFrom accounts={banks} value={payFrom.account_id} onChange={choosePayFrom} />
           {active ? <>
@@ -331,8 +338,10 @@ export default function App({ account }: { account: Account }) {
           </div>
         </section>}
 
-        <CategoryGrid api={API} />
-        <footer>Student project. Demo money only: nothing is ordered or paid for real.</footer>
+        <div className="shop">
+          <Clusters api={API} />
+          <footer>Student project. Demo money only: nothing is ordered or paid for real.</footer>
+        </div>
       </div>}
     </main>
     <Chat api={API} walletRupees={cap} canQuickBuy={canQuickBuy} asked={asked}
