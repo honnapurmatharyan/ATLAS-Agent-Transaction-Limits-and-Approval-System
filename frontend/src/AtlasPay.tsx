@@ -3,6 +3,7 @@
 // real payment app, and it never asks for a UPI PIN or any real payment credential.
 import { useEffect, useRef, useState } from 'react'
 import { type BankAccount, accountLabel } from './Account'
+import { type Address, shortAddress } from './Address'
 
 export type PayWallet = { balance_paise: number; available_paise: number; reserved_paise: number }
 export type PayLedgerEntry = { entry_id: string; entry_type: string; owner_name: string; amount_paise: number; balance_delta_paise: number; reserved_delta_paise: number; created_at: string }
@@ -22,6 +23,8 @@ type Props = {
   view: AtlasPayView
   /** The bank account being paid from and its demo money. */
   payFrom: BankAccount
+  /** Where the order goes. */
+  address: Address | null
   wallet?: PayWallet
   mandate: PayMandate | null
   onClose: () => void
@@ -60,7 +63,7 @@ function Items({ items }: { items: PayItem[] }) {
     {item.reasons.map(code => <p className="warning" key={code}>{humanize(code)}</p>)}</li>)}</ul>
 }
 
-export default function AtlasPay({ view, payFrom, overCap, wallet, mandate, onClose, onApproveMandate, onPay, raise }: Props) {
+export default function AtlasPay({ view, payFrom, address, overCap, wallet, mandate, onClose, onApproveMandate, onPay, raise }: Props) {
   const [stage, setStage] = useState<'review' | 'working' | 'done'>('review')
   const [doneMandate, setDoneMandate] = useState<PayMandate | null>(null)
   const [payResult, setPayResult] = useState<PayResult | null>(null)
@@ -136,10 +139,10 @@ export default function AtlasPay({ view, payFrom, overCap, wallet, mandate, onCl
           {view.request.items && <Items items={view.request.items} />}
           {mandate && <div className="ap-rows">
             <div><span>From</span><b>{accountLabel(payFrom)}</b></div>
+            {address && <div><span>Deliver to</span><b>{address.label}, {shortAddress(address)}</b></div>}
             {!view.request.items && <div><span>Within your limit per item</span><b>{inr(mandate.max_per_transaction_paise)}</b></div>}
             <div><span>Left after this</span><b>{inr(Math.max(0, mandate.max_total_paise - mandate.amount_spent_paise - view.request.price_paise))}</b></div>
           </div>}
-          <p className="ap-muted">ATLAS checks the seller, your limits and your request again when you pay.</p>
           {view.request.simulation_only && <p className="warning">{view.request.items ? 'These prices were' : 'This price was'} not checked at the store today.</p>}
           {failure && <p className="warning" role="alert">{failure}</p>}
           <div className="ap-actions"><button className="button quiet" type="button" disabled={working} onClick={() => pay('reject')}>Decline</button><button className="button" type="button" disabled={working} onClick={() => pay('approve')}>{working ? 'Paying…' : `Pay ${inr(view.request.price_paise)}`}</button></div>
@@ -151,7 +154,7 @@ export default function AtlasPay({ view, payFrom, overCap, wallet, mandate, onCl
             <p className="ap-muted">Reference {payResult.simulated_transaction_id}</p>
           </> : payResult.status === 'rejected' ? <><h2>Payment declined</h2><p>No money moved.</p></>
             : <><h2>Payment blocked</h2><ul className="warning">{(payResult.message.includes(':') ? payResult.message.replace(/^.*?:\s*/, '').split(',') : [payResult.message]).map(code => code.trim()).filter(Boolean).map(code => <li key={code}>{humanize(code)}</li>)}</ul></>}
-          <button className="button" type="button" onClick={onClose}>Done</button>
+          <div className="chat-row">{payResult.status === 'approved' && <button className="button" type="button" onClick={() => { onClose(); window.location.hash = `#/track/${view.request.proposal_id}` }}>Track order</button>}<button className={payResult.status === 'approved' ? 'button quiet' : 'button'} type="button" onClick={onClose}>Done</button></div>
         </div>}
       </section>
     </div>

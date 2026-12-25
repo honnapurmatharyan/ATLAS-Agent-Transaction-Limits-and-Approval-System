@@ -27,12 +27,12 @@ export const productHash = (category: string, id: string) => `#/p/${category.rep
 
 /** category: the open category. product: the open product. listing: the page kept underneath a product,
  *  so going back returns to the same products at the same place. */
-export type Route = { category: string | null; product: string | null; profile: boolean; about: boolean; cart: boolean; orders: boolean; money: boolean; listing: string | null; scroll: number }
+export type Route = { category: string | null; product: string | null; profile: boolean; about: boolean; cart: boolean; orders: boolean; money: boolean; track: string | null; bill: string | null; listing: string | null; scroll: number }
 
 function readRoute(): Omit<Route, 'listing' | 'scroll'> {
   const [, kind, slug, id] = window.location.hash.match(/^#\/(c|p)\/([a-z-]+)(?:\/([0-9a-f]+))?$/) ?? []
   const category = CATEGORIES.find(c => c.key === slug?.replace('-', ' '))?.key ?? null
-  return { category, product: category && kind === 'p' && id ? id : null, profile: window.location.hash === '#/profile', about: window.location.hash === '#/about', cart: window.location.hash === '#/cart', orders: window.location.hash === '#/orders', money: window.location.hash === '#/money' }
+  return { category, product: category && kind === 'p' && id ? id : null, profile: window.location.hash === '#/profile', about: window.location.hash === '#/about', cart: window.location.hash === '#/cart', orders: /^#\/orders(\/|$)/.test(window.location.hash), bill: window.location.hash.match(/^#\/orders\/([\w-]+)$/)?.[1] ?? null, track: window.location.hash.match(/^#\/track\/([\w-]+)$/)?.[1] ?? null, money: window.location.hash === '#/money' }
 }
 
 /** The page in the address bar (#/c/laptop, #/p/laptop/<id>), so the browser's Back button works. */
@@ -238,8 +238,8 @@ export function CategoryPage({ api, category, onAdd, onBuy }: { api: string; cat
     if (!own.some(fits) && !others.some(fits)) return
     const turnOfOthers = sections.length % 2 === 1 && others.length > 0
     setSections(before => [...before, turnOfOthers
-      ? { title: 'More from other categories', cards: shuffled(others) }
-      : { title: `${info.label} again, in a new order`, cards: shuffled(own) }])
+      ? { title: 'Other categories', cards: shuffled(others) }
+      : { title: `More ${info.label.toLowerCase()}`, cards: shuffled(own) }])
   }, [sections, others, own, total, shown, fits, info.label])
 
   // Show the next batch well before the end of the page comes into view.

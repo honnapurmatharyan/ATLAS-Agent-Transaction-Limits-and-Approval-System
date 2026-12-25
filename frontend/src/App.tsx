@@ -6,6 +6,7 @@ import { type Account, PayFrom, ProfilePage, accountLabel, send } from './Accoun
 import Cart, { type CartData } from './Cart'
 import { type Notice, Toasts } from './Messages'
 import About from './About'
+import AddressStep, { type Address, AddressBook, shortAddress } from './Address'
 import Header from './Header'
 import Hero from './Hero'
 import Clusters from './Clusters'
@@ -14,6 +15,7 @@ import Island from './Island'
 import Limit from './Limit'
 import Money from './Money'
 import Orders from './Orders'
+import Track from './Track'
 import Select from './Select'
 
 type Product = { product_id: string; name: string; category: string; seller: string; price_paise: number; source_candidate_id?: string | null; source_url?: string | null; allowlisted_site?: string | null; selected_options?: string | null; simulation_only?: boolean }
@@ -74,6 +76,15 @@ export default function App({ account }: { account: Account }) {
   const goToCheckout = useRef(false)
   const pending = useRef<Buying | null>(null)
   const route = useRoute()
+  // Where orders go. A payment cannot start without an address; `then` is what goes on once one is chosen.
+  const [addresses, setAddresses] = useState<Address[]>([])
+  const [addressing, setAddressing] = useState<{ then?: () => void; edit?: Address | 'new' } | null>(null)
+  const address = addresses[0] ?? null // the one in use comes first
+  useEffect(() => { send<Address[]>('GET', '/addresses').then(setAddresses).catch(() => undefined) }, [])
+  function addressChosen() {
+    setAddressing(null)
+    addressing?.then?.()
+  }
   // Each bank account has its own demo money and its own limit. Everything below is about the one chosen to pay from.
   const banks = account.me.bank_accounts
   const payFrom = banks.find(b => b.account_id === payFromId) ?? banks[0]
@@ -83,8 +94,8 @@ export default function App({ account }: { account: Account }) {
 
   const available = customer ? Math.floor(customer.available_paise / 100) : 0
 
-  const atHome = !route.category && !route.profile && !route.about && !route.cart && !route.orders && !route.money
-  useEffect(() => { setScene(atHome ? 'home' : route.about ? 'about' : 'page') }, [atHome, route.about])
+  const atHome = !route.category && !route.profile && !route.about && !route.cart && !route.orders && !route.money && !route.track
+  useEffect(() => { setScene(atHome ? 'home' : route.about ? 'about' : route.track ? 'track' : 'page') }, [atHome, route.about, route.track])
   useEffect(() => () => setScene('login'), []) // logged out
 
   // A new page starts at the top, and going back returns to the same place, unless a product was just chosen.
@@ -168,14 +179,14 @@ export default function App({ account }: { account: Account }) {
   }
 
   // "Buy now": a saved product becomes a short-lived candidate and goes straight to the limit and payment steps.
-  const buyNow: AddToCart = async (category, item, extras) => {
+  const buyNow: AddToCart = async (category, item, extras) => setAddressing({ then: async () => {
     try {
       const response = await fetch(`${API}/browse/${encodeURIComponent(category)}/${item.item_id}/choose`, { method: 'POST' })
       const data = await response.json()
       if (!response.ok) { setPayView({ kind: 'message', text: data.detail ?? 'This product could not be added.' }); return }
       await buy({ item: data, need: { ...NO_NEED, request: item.name, category }, details: { options: extras?.options, price_paise: extras?.price_rupees ? Math.round(extras.price_rupees * 100) : undefined } })
     } catch { setPayView({ kind: 'message', text: 'ATLAS is not running. Start it, then try again.' }) }
-  }
+  } })
 
   // ---- Spending limit (a mandate). Requested here, approved by the user in ATLAS Pay.
   function requestLimit(totalPaise: number, perItemPaise: number) {
@@ -302,14 +313,14 @@ export default function App({ account }: { account: Account }) {
     if (!chosen || !checked || !options.trim()) return
     const amount = Number(price)
     if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000) { setError('Enter the price shown at the store.'); return }
-    buy({ item: chosen, need, details: { price_paise: Math.round(amount * 100), options: options.trim() } })
+    setAddressing({ then: () => buy({ item: chosen, need, details: { price_paise: Math.round(amount * 100), options: options.trim() } }) })
   }
 
   async function review(action: 'approve' | 'reject'): Promise<Result | null> {
     if (!proposal && !order) return null
     setBusy(true); setError('')
     try {
-      const response = await fetch(order ? `${API}/orders/${order.order_id}/review` : `${API}/proposals/${proposal!.proposal_id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) })
+      const response = await fetch(order ? `${API}/orders/${order.order_id}/review` : `${API}/proposals/${proposal!.proposal_id}/review`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, address_id: action === 'approve' ? address?.address_id : undefined }) })
       const data: Result & { detail?: string } = await response.json(); if (!response.ok) throw new Error(data.detail ?? 'The payment could not be completed.')
       setResult(data)
       if (order) { setOrder({ ...order, policy_status: data.status }); await refreshCart() } else setProposal({ ...proposal!, policy_status: data.status })
@@ -329,15 +340,17 @@ export default function App({ account }: { account: Account }) {
   const lastSeen = chosen?.page_price_paise ?? chosen?.indicative_price_paise
 
   return <>
-    <Header name={account.me.full_name} profile={account.me.created_at} money={customer ? inr(customer.balance_paise) : null} cartCount={cart?.count ?? 0} page={route.about ? 'about' : route.profile ? 'profile' : route.orders ? 'orders' : route.cart ? 'cart' : route.money ? 'money' : null}>
-      <Island api={API} active={route.category} home={atHome} label={route.about ? 'About ATLAS' : route.profile ? 'Profile' : route.orders ? 'Orders' : route.cart ? 'Cart' : route.money ? 'Demo money' : 'Shop'} />
+    <Header name={account.me.full_name} place={address && shortAddress(address)} onPlace={() => setAddressing({})} money={customer ? inr(customer.balance_paise) : null} cartCount={cart?.count ?? 0} page={route.about ? 'about' : route.profile ? 'profile' : route.orders || route.track ? 'orders' : route.cart ? 'cart' : route.money ? 'money' : null}>
+      <Island api={API} active={route.category} home={atHome} label={route.about ? 'About ATLAS' : route.profile ? 'Profile' : route.orders ? 'Orders' : route.track ? 'Track order' : route.cart ? 'Cart' : route.money ? 'Demo money' : 'Shop'} />
     </Header>
     <main className="page">
-      {route.profile && <ProfilePage {...account} limit={<Limit accounts={banks} payFrom={payFrom} onPayFrom={choosePayFrom} active={active} available={available} busy={busy} error={chosen ? '' : error} onSet={requestLimit} onRemove={revokeMandate} />} />}
-      {route.cart && <Cart cart={cart} left={active?.reserve_remaining_paise ?? null} busy={busy} error={cartError} onQuantity={changeQuantity} onPay={() => { setCartError(''); buy('cart') }}
+      {route.profile && <ProfilePage {...account} limit={<Limit accounts={banks} payFrom={payFrom} onPayFrom={choosePayFrom} active={active} available={available} busy={busy} error={chosen ? '' : error} onSet={requestLimit} onRemove={revokeMandate} />}
+        addresses={<AddressBook addresses={addresses} onEdit={edit => setAddressing({ edit })} onChanged={setAddresses} />} />}
+      {route.cart && <Cart cart={cart} left={active?.reserve_remaining_paise ?? null} busy={busy} error={cartError} onQuantity={changeQuantity} onPay={() => { setCartError(''); setAddressing({ then: () => buy('cart') }) }}
         payFrom={<PayFrom accounts={banks} value={payFrom.account_id} onChange={choosePayFrom} />} />}
       {route.money && <Money holder={account.me.full_name} accounts={banks} payFrom={payFrom} onPayFrom={choosePayFrom} wallet={customer} ledger={ledger.filter(e => e.account_id === customer?.account_id)} />}
-      {route.orders && <Orders key={happened} accounts={banks} />}
+      {route.orders && <Orders key={`${happened}${route.bill}`} accounts={banks} show={route.bill} />}
+      {route.track && <Track key={route.track} id={route.track} />}
       {route.about && <About limit={active} account={payFrom} />}
       {route.product && <ProductPage key={route.product} api={API} category={route.category!} id={route.product} back={route.listing} onAdd={addToCart} onBuy={buyNow} />}
       {route.listing ? <div hidden={Boolean(route.product)}><CategoryPage key={route.listing} api={API} category={route.listing} onAdd={addToCart} onBuy={buyNow} /></div> : <div className="home" hidden={!atHome}>
@@ -370,8 +383,9 @@ export default function App({ account }: { account: Account }) {
     </main>
     <Chat api={API} walletRupees={cap} canQuickBuy={canQuickBuy} asked={asked}
       onChooseWeb={(item, forNeed) => { select(item, forNeed); openCheckout() }}
-      onQuickBuy={(item, forNeed) => buy({ item, need: forNeed })} />
+      onQuickBuy={(item, forNeed) => setAddressing({ then: () => buy({ item, need: forNeed }) })} />
     <Toasts check={happened} notice={notice} />
-    {payView && <AtlasPay key={payView.kind === 'pay' ? payView.request.proposal_id : payView.kind} view={payView} raise={raiseLimit()} overCap={overCap()} payFrom={payFrom} wallet={customer} mandate={active} onClose={closePay} onApproveMandate={approveLimit} onPay={review} />}
+    {addressing && <AddressStep addresses={addresses} person={{ full_name: account.me.full_name, phone: account.me.phone }} edit={addressing.edit} buying={Boolean(addressing.then)} onChanged={setAddresses} onChosen={addressChosen} onClose={() => setAddressing(null)} />}
+    {payView && <AtlasPay key={payView.kind === 'pay' ? payView.request.proposal_id : payView.kind} view={payView} raise={raiseLimit()} overCap={overCap()} payFrom={payFrom} address={address} wallet={customer} mandate={active} onClose={closePay} onApproveMandate={approveLimit} onPay={review} />}
   </>
 }

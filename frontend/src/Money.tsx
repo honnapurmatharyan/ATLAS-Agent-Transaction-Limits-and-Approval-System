@@ -59,11 +59,10 @@ export default function Money({ holder, accounts, payFrom, onPayFrom, wallet, le
           <span className="tube-gold" style={{ width: `${(balance - held) / most * 100}%` }} />{held > 0 && <span className="tube-wine" style={{ width: `${held / most * 100}%` }} />}
         </div>
         <dl className="vault-parts"><div><dt><i className="dot-gold" />Free to use</dt><dd>{inr(balance - held)}</dd></div><div><dt><i className="dot-wine" />Held for your spending limit</dt><dd>{inr(held)}</dd></div></dl>
-        <p className="note">Pretend money for trying ATLAS. It is not in any bank.</p>
         <a className="button quiet" href="#/profile">{held ? 'See your spending limit' : 'Set a spending limit'}</a>
       </div>
     </div>
-    <h2>What moved your money</h2>
+    <h2>Activity</h2>
     <ol className="moves" onPointerLeave={() => setLooking(null)}>{history.map(({ entry, balance: after }, n) => {
       const { text, sign, icon } = describe(entry), title = text + boughtWith(entry)
       return <li key={entry.entry_id}><button className={`move ${icon}`} type="button" aria-pressed={looking === n} onPointerEnter={e => e.pointerType === 'mouse' && setLooking(n)} onFocus={() => setLooking(n)} onBlur={() => setLooking(null)} onClick={() => setLooking(n)}>

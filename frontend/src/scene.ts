@@ -3,8 +3,8 @@
 const files = import.meta.glob<string>('./backdrop/*.webp', { eager: true, query: '?url', import: 'default' })
 const file = (name: string) => files[`./backdrop/${name}.webp`]
 
-/** login: beside the form. home: the opening of the home page. page: a dim backdrop. about: the cabin. */
-export type SceneMode = 'login' | 'home' | 'page' | 'about'
+/** login: beside the form. home: the opening of the home page. page: a dim backdrop. about: the cabin. track: the cabin, dimmed. */
+export type SceneMode = 'login' | 'home' | 'page' | 'about' | 'track'
 type Place = 'lantern' | 'eve' | 'valley' | 'baubles'
 const PLACE_OF: Record<string, Place> = { home: 'lantern', cabin: 'valley', baubles: 'baubles' }
 type Picture = { base: WebGLTexture; light: WebGLTexture; mask: WebGLTexture; sky?: WebGLTexture; w: number; h: number }
@@ -106,7 +106,7 @@ export function startScene(canvas: HTMLCanvasElement, still: boolean) {
   let mode: SceneMode = 'login', place: Place = 'lantern', before: Place | null = null, fade = 1, shown = '', time = 20
   const vistas = document.getElementsByClassName('vista') as HTMLCollectionOf<HTMLElement>, root = document.documentElement
   function follow(passed: number) {
-    let next: Place = mode === 'about' ? 'valley' : mode === 'home' ? 'eve' : 'lantern', light = 1, shade = 1
+    let next: Place = mode === 'about' || mode === 'track' ? 'valley' : mode === 'home' ? 'eve' : 'lantern', light = 1, shade = 1
     if (mode === 'home') {
       const h = window.innerHeight
       let near = 1 - Math.min(1, window.scrollY / (h * .8))
@@ -184,7 +184,7 @@ export function startScene(canvas: HTMLCanvasElement, still: boolean) {
   let frame = 0, last = performance.now()
   function tick(at: number) {
     frame = requestAnimationFrame(tick)
-    if (document.hidden || (mode === 'page' && at - last < 30)) return
+    if (document.hidden || ((mode === 'page' || mode === 'track') && at - last < 30)) return
     const passed = Math.min(.1, (at - last) / 1000)
     last = at; time += passed; follow(passed)
     lookX += (mouseX - lookX) * Math.min(1, passed * 1.6); lookY += (mouseY - lookY) * Math.min(1, passed * 1.6)

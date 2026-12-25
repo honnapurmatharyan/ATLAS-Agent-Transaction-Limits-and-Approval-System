@@ -67,14 +67,14 @@ export default function Clusters({ api }: { api: string }) {
       <Cluster title="Gifts under ₹1,000" items={mixed(stock, ['headphones', 'watch', 'backpack', 'speaker', 'mouse'], 4, 1000)} />
       {of('headphones', 'Headphones')}{of('phone', 'Phones')}{of('watch', 'Watches')}
     </div>
-    <Strip title="Small surprises under ₹2,000" items={mixed(stock, ['speaker', 'power bank', 'shoes', 'watch', 'mouse', 'keyboard', 'backpack', 'headphones'], 24, 2000)} />
+    <Strip title="Under ₹2,000" items={mixed(stock, ['speaker', 'power bank', 'shoes', 'watch', 'mouse', 'keyboard', 'backpack', 'headphones'], 24, 2000)} />
     <Vista view="cabin" />
     <div className="clusters">
-      {of('laptop', 'Laptops', true)}{of('speaker', 'Speakers for the party')}{of('shoes', 'Shoes')}
+      {of('laptop', 'Laptops', true)}{of('speaker', 'Speakers')}{of('shoes', 'Shoes')}
       {of('tablet', 'Tablets')}{of('backpack', 'Backpacks')}{of('power bank', 'Power banks')}
       <Cluster title="Gifts under ₹5,000" items={mixed(stock, ['watch', 'headphones', 'shoes', 'speaker', 'keyboard'], 4, 5000, 2000)} />
     </div>
-    <Strip title="Start 2027 with something new" items={mixed(stock, every, 24, 10_000_000, 5000)} />
+    <Strip title="Over ₹5,000" items={mixed(stock, every, 24, 10_000_000, 5000)} />
     <Vista view="baubles" />
     <div className="clusters">{of('mouse', 'Mice')}{of('keyboard', 'Keyboards')}{of('monitor', 'Monitors', true)}</div>
     <Vista view="home" />

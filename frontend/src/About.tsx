@@ -36,25 +36,25 @@ export default function About({ limit, account }: { limit: Limit | null; account
   const stores = limit && [...new Set(limit.approved_sellers.map(s => s.replace(/^www\./, '')))]
   return <article className="about">
     <header>
-      <h1>ATLAS finds it.<br />Only you can pay for it.</h1>
-      <p>ATLAS is a shopping assistant for India with a safety lock on the money. It searches real stores and helps you choose. It can never spend anything outside the limits you set, and never without your approval.</p>
+      <h1>About ATLAS</h1>
+      <p>ATLAS searches Indian stores and helps you choose. It can only spend within a limit you set, and you approve every payment yourself.</p>
       <a className="button gold-button" href="#/">Start shopping</a>
     </header>
 
     <section>
       <h2>Why it exists</h2>
       <div className="columns">
-        <p>AI assistants are starting to shop for people. That raises a hard question: how do you let software buy things without handing it your bank account? An assistant can misread you, pick the wrong product, or be fooled by a fake shop.</p>
-        <p>ATLAS is a student project that tries one answer. The part that finds products and the part that decides about money are kept separate. The assistant may only suggest a purchase. A set of fixed rules, which no AI can change, decides whether that purchase is even allowed to reach you.</p>
+        <p>AI assistants are starting to shop for people. An assistant can misread you, pick the wrong product or be fooled by a fake shop, so it should not hold the keys to your bank account.</p>
+        <p>In this student project, the part that finds products cannot pay. It suggests a purchase, and a set of fixed rules that no AI can change decides whether the purchase may reach you.</p>
       </div>
     </section>
 
     <section className="mandate">
       <div>
         <h2>What a mandate is</h2>
-        <p>A mandate is permission you give in advance, with strict limits. If you have ever set up UPI Autopay for a phone bill or a subscription, you have already given one: you agreed to who may charge you, up to how much, and until when.</p>
-        <p>ATLAS uses the same idea for shopping. In the shop it is called your <b>spending limit</b>. In the code and in payment systems it is called a mandate. They are the same thing.</p>
-        <p>One thing is stricter here. With Autopay, small payments can go through by themselves. In ATLAS a mandate never pays on its own: you still approve each purchase.</p>
+        <p>A mandate is permission you give in advance: who may charge you, up to how much, and until when. If you use UPI Autopay for a phone bill or a subscription, you have already given one.</p>
+        <p>In the shop, ATLAS calls it your <b>spending limit</b>. Payment systems and your Telegram messages call it a mandate.</p>
+        <p>With Autopay, small payments can go through by themselves. In ATLAS you still approve each purchase.</p>
       </div>
       <figure className="letter">
         <figcaption>{limit ? 'Your mandate' : 'An example mandate'}</figcaption>
@@ -70,14 +70,14 @@ export default function About({ limit, account }: { limit: Limit | null; account
       <ul className="rules">
         <li><b>Each bank account has its own.</b> A savings account can have a mandate of up to ₹10,000, and a current account up to ₹50,000. An account can have one active mandate at a time.</li>
         <li><b>The money is set aside.</b> When you approve a mandate, that amount is reserved in the account. Each purchase comes out of it.</li>
-        <li><b>You can cancel it at any moment.</b> Whatever is unspent is released straight away, and nothing more can be bought with it.</li>
+        <li><b>You can cancel it at any time.</b> Whatever is unspent is released straight away.</li>
         <li><b>It ends by itself.</b> After 30 days it stops working and the rest is released.</li>
       </ul>
     </section>
 
     <section>
       <h2>Try the rules</h2>
-      <p>Change the purchase and see what the mandate does. This only explains the rules; nothing is bought.</p>
+      <p>Change the purchase and see what the mandate does. Nothing is bought.</p>
       <TryIt key={limit?.reserve_remaining_paise} total={total / 100} each={each / 100} left={(limit?.reserve_remaining_paise ?? total) / 100} />
     </section>
 
@@ -86,11 +86,12 @@ export default function About({ limit, account }: { limit: Limit | null; account
       <ol className="steps">
         <li><b>You set a spending limit.</b> You see the amounts, the account and the stores before you approve.</li>
         <li><b>You find a product.</b> Browse a category, or tell the chat what you want, such as “black headphones under ₹2,000”.</li>
-        <li><b>ATLAS makes a proposal.</b> This is only a suggestion. No money moves.</li>
+        <li><b>You choose where it goes.</b> Pick a saved address or add one.</li>
+        <li><b>ATLAS makes a proposal.</b> No money moves yet.</li>
         <li><b>The rules check it.</b> Amount, money left, expiry, store, type of product and your budget. If one fails, you are told which.</li>
-        <li><b>You approve or decline.</b> ATLAS never skips this step.</li>
-        <li><b>Everything is checked again.</b> At the moment you approve, in case something changed in between.</li>
-        <li><b>It is paid once, and written down.</b> One proposal can never be charged twice.</li>
+        <li><b>You approve or decline.</b> Nothing is paid until you press Pay.</li>
+        <li><b>The rules check it again.</b> Something may have changed since the proposal.</li>
+        <li><b>It is paid once.</b> The bill goes to your Telegram, and you can follow the delivery.</li>
       </ol>
     </section>
 
@@ -106,7 +107,7 @@ export default function About({ limit, account }: { limit: Limit | null; account
     <section>
       <h2>How it protects you</h2>
       <div className="columns">
-        <p><b>Fake shops are dropped.</b> Every seller is marked trusted, unknown or blocked from its web address. Look-alikes such as amaz0n-deals.in never reach you. Unknown shops come with a warning and need your clear permission.</p>
+        <p><b>Fake shops are dropped.</b> Every seller is marked trusted, unknown or blocked from its web address. Look-alikes such as amaz0n-deals.in are left out. Unknown shops come with a warning and need your clear permission.</p>
         <p><b>The record cannot be quietly changed.</b> Each limit, block and payment is written to a log in which every entry is sealed to the one before it. Editing or deleting an old entry breaks the chain, and ATLAS can detect it.</p>
       </div>
     </section>
@@ -115,9 +116,9 @@ export default function About({ limit, account }: { limit: Limit | null; account
       <h2>What is real, and what is pretend</h2>
       <div className="columns real">
         <div><h3>Real</h3><ul><li>The products, photos and stores</li><li>The prices, as ATLAS last saw them. They can be out of date</li><li>The web search and the AI suggestions</li><li>The rules that allow or block a purchase</li></ul></div>
-        <div><h3>Pretend</h3><ul><li>All the money. Every rupee in ATLAS is demo money</li><li>The bank accounts. The bank names are real, but the accounts are made up and linked to no bank</li><li>The payment. ATLAS is not connected to UPI</li><li>The order. Nothing is bought or delivered</li></ul></div>
+        <div><h3>Pretend</h3><ul><li>All the money. Every rupee in ATLAS is demo money</li><li>The bank accounts. The bank names are real, but the accounts are made up and linked to no bank</li><li>The payment. ATLAS is not connected to UPI</li><li>The order and its delivery. Nothing is bought or shipped</li></ul></div>
       </div>
-      <p>Never type a real account number, card or UPI PIN into ATLAS. It never asks for one. Logging in has no password yet, so ATLAS is only for demonstration on this computer.</p>
+      <p>Never type a real account number, card or UPI PIN into ATLAS. It is only for demonstration on this computer.</p>
     </section>
   </article>
 }
