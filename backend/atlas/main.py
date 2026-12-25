@@ -20,12 +20,12 @@ from .web_search import search_products
 from .vision import VisionConfigurationError, VisionProviderError, analyze_reference_image
 from .seller_trust import assess_url, label_results, seller_host_for_url
 from .page_inspection import inspect_product_page
-from .profile_store import (CODE_LIFETIME, LINK_LIFETIME, RESEND_AFTER, SESSION_LIFETIME, CodeError, CodeWaitError,
-                            NameMismatchError, ProfileStoreError, create_code, create_telegram_code, end_session,
-                            initialize_profile_store, read_profile, rename_profile, session_user, start_session,
-                            telegram_chat, telegram_code_open, unlink_telegram, use_code)
-from .schemas import (BankAccount, BankAccountCreate, Cart, CartAdd, CartQuantity, CodeEntry, LoginCode, Me, OrderCreate,
-                      ProfileName, Purchase, ReviewOrder, SignIn, TelegramLink, TelegramStatus, UserMessage)
+from .profile_store import (RESEND_AFTER, SESSION_LIFETIME, CodeError, CodeWaitError, NameMismatchError, ProfileStoreError,
+                            end_session, forget_chat, initialize_profile_store, issue_code, login_state, read_profile,
+                            rename_profile, session_user, start_login, start_session, telegram_chat, unlink_telegram,
+                            use_code, wait_for_phone, waiting_for_phone)
+from .schemas import (BankAccount, BankAccountCreate, Cart, CartAdd, CartQuantity, CodeEntry, LoginChallenge, LoginCode, LoginState,
+                      Me, OrderCreate, ProfileName, Purchase, ReviewOrder, SignIn, TelegramStatus, UserMessage)
 from .india_price import listing_price_paise
 from .cart_capture import dismiss_capture, extension_origin, is_extension_request, latest_capture, record_capture
 from .categories import canonical_category, is_known_category
@@ -50,7 +50,7 @@ async def lifespan(_: FastAPI):
 SESSION_COOKIE = "atlas_session"
 # Everything else needs a signed-in user, including endpoints added later. The browser extension
 # has no session; its capture endpoint checks the extension's own origin instead.
-PUBLIC_PATHS = {"/api/health", "/api/auth/code", "/api/auth/login", "/api/auth/logout", "/api/cart/capture", "/api/sellers/assess"}
+PUBLIC_PATHS = {"/api/health", "/api/auth/code", "/api/auth/code/status", "/api/auth/login", "/api/auth/logout", "/api/cart/capture", "/api/sellers/assess"}
 
 
 def require_login(request: Request) -> str:
@@ -103,18 +103,35 @@ def _account_event(event_type: str, user_id: str, decision: str, **details: str)
 
 @app.post("/api/auth/code", response_model=LoginCode)
 def request_login_code(payload: SignIn) -> dict:
-    """Step 1 of logging in: a one-time code goes to the profile's Telegram, or on screen when none is linked."""
+    """Step 1 of logging in: a one-time code goes to the Telegram of this phone number, and nowhere else."""
     try:
-        challenge, code, user_id = create_code(payload.full_name, payload.phone)
+        challenge, chat = start_login(payload.full_name, payload.phone)
     except NameMismatchError as exc:
         _account_event("sign_in_denied", exc.user_id, "denied", reason_code="NAME_MISMATCH")
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except CodeWaitError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
-    text = f"ATLAS: {code} is your login code. It works once, for {int(CODE_LIFETIME.total_seconds() // 60)} minutes."
-    sent_to = messages.send_text(user_id, text)
-    return {"challenge": challenge, "expires_in": int(CODE_LIFETIME.total_seconds()), "resend_in": int(RESEND_AFTER.total_seconds()),
-            "sent_to": sent_to, "message": text if sent_to == "screen" else None}
+    answer = {"challenge": challenge, "resend_in": int(RESEND_AFTER.total_seconds())}
+    if chat is not None:
+        try:
+            telegram.write_code(chat, issue_code(challenge))
+            return {**answer, "step": "code"}
+        except telegram.TelegramError as exc:
+            if not exc.refused:
+                return {**answer, "step": "failed"}
+            forget_chat(chat)
+            challenge, _ = start_login(payload.full_name, payload.phone, again=True)
+            answer["challenge"] = challenge
+    link = telegram.bot_link()
+    return {**answer, **link, "step": "connect" if link["bot"] else "failed"}
+
+
+@app.post("/api/auth/code/status", response_model=LoginState)
+def login_code_status(payload: LoginChallenge) -> dict:
+    """While a login waits for its phone number, this also looks for it among the messages sent to the bot."""
+    if login_state(payload.challenge) == "connect":
+        telegram.read_shared_phones()
+    return {"step": login_state(payload.challenge)}
 
 
 @app.post("/api/auth/login", response_model=Me)
@@ -461,19 +478,20 @@ def list_purchases(service: AtlasService = Depends(user_service)) -> list[dict]:
 
 @app.get("/api/telegram", response_model=TelegramStatus)
 def telegram_status(user_id: str = Depends(require_login)) -> dict:
-    """While a link code is open, this also looks for it among the messages sent to the bot."""
-    if telegram_code_open(user_id):
-        telegram.read_link_codes()
-    return {"bot": telegram.bot_name(), "linked": telegram_chat(user_id) is not None}
+    """While the user connects Telegram, this also looks for their number among the messages sent to the bot."""
+    if waiting_for_phone(user_id):
+        telegram.read_shared_phones()
+    return {**telegram.bot_link(), "linked": telegram_chat(user_id) is not None}
 
 
-@app.post("/api/telegram/link", response_model=TelegramLink)
+@app.post("/api/telegram/link", response_model=TelegramStatus)
 def link_telegram(user_id: str = Depends(require_login)) -> dict:
-    bot = telegram.bot_name()
-    if bot is None:
+    """Start waiting for the user to share the number of this profile with the bot."""
+    link = telegram.bot_link()
+    if link["bot"] is None:
         raise HTTPException(status_code=409, detail="No Telegram bot is connected to ATLAS yet, or Telegram cannot be reached.")
-    code = create_telegram_code(user_id)
-    return {"bot": bot, "code": code, "url": f"https://t.me/{bot}?start={code}", "expires_in": int(LINK_LIFETIME.total_seconds())}
+    wait_for_phone(user_id)
+    return {**link, "linked": telegram_chat(user_id) is not None}
 
 
 @app.delete("/api/telegram")

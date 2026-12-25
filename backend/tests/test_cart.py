@@ -86,7 +86,11 @@ class CartTests(unittest.TestCase):
         [bought] = self.client.get("/api/purchases").json()
         self.assertEqual((bought["purchase_id"], bought["total_paise"], bought["account_ending"]), (order["order_id"], 230_000, "0001"))
         self.assertEqual([(i["item_id"], i["quantity"], i["price_paise"]) for i in bought["items"]], [("a1", 2, 70_000), ("a2", 1, 90_000)])
-        self.assertIn("₹2,300 paid for 3 items", self.client.get("/api/messages").json()[0]["body"])
+        bill, paid = [m["body"] for m in self.client.get("/api/messages").json()[:2]]
+        self.assertIn("Paid now: ₹2,300\nLeft: ", paid)
+        self.assertIn("2 × ₹700 = ₹1,400", bill)
+        self.assertIn("Total: ₹2,300", bill)
+        self.assertNotIn("Option", bill)
         self.assertTrue(self.client.get("/api/audit/verify").json()["valid"])
 
     def test_items_that_fit_alone_but_not_together_are_blocked(self):

@@ -399,6 +399,9 @@ class Purchase(BaseModel):
     bank_account_id: str | None
     account_ending: str | None  # null when the account was removed
     total_paise: int
+    bill_no: str
+    mandate_total_paise: int
+    mandate_left_paise: int  # right after this payment
     simulated: Literal[True] = True
     items: list[PurchasedItem]
 
@@ -443,26 +446,32 @@ class SignIn(ProfileName):
         return match.group(1)
 
 
-class LoginCode(BaseModel):
+class BotLink(BaseModel):
+    """How to reach the bot. All None when no working token is saved, or Telegram cannot be reached."""
+    bot: str | None = None
+    url: str | None = None
+    qr: str | None = None  # the url as a picture, for a phone's camera
+
+
+class LoginState(BaseModel):
+    """The code itself is never part of an answer.
+
+    connect: the number has to be shared with the bot first. code: the code was sent to its Telegram.
+    failed: Telegram could not be used. ended: ask for a new code."""
+    step: Literal["connect", "code", "failed", "ended"]
+
+
+class LoginCode(LoginState, BotLink):
     challenge: str
-    expires_in: int
     resend_in: int
-    sent_to: Literal["telegram", "screen"]
-    # The message itself, only when ATLAS has to show it because no text was sent.
-    message: str | None = None
 
 
-class TelegramStatus(BaseModel):
-    """bot is the bot's public username; None means no working token is saved on this computer."""
-    bot: str | None
+class LoginChallenge(BaseModel):
+    challenge: str = Field(max_length=100)
+
+
+class TelegramStatus(BotLink):
     linked: bool
-
-
-class TelegramLink(BaseModel):
-    bot: str
-    code: str
-    url: str
-    expires_in: int
 
 
 class CodeEntry(BaseModel):

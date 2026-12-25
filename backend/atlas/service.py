@@ -7,7 +7,7 @@ from .bank_store import LIMIT_CAP_PAISE, get_account
 from .browse import saved_by_url
 from .categories import canonical_category, infer_category
 from .database import append_audit_event, database, json_dump, json_load
-from .messages import record, rupees
+from .messages import bill_no, record, record_bill, record_payment, rupees
 from .policy import check_proposal
 from .payment_rail import rail
 from .schemas import DEMO_SELLER
@@ -26,6 +26,13 @@ from .schemas import (
     ReviewOrder,
     ReviewProposal,
 )
+
+
+NO_OPTIONS = "Options not selected; simulation uses listing only"
+
+
+def _seller_name(product: Product) -> str:
+    return product.allowlisted_site or TRUSTED_HOSTS.get(product.seller, product.seller)
 
 
 def now_utc() -> datetime:
@@ -261,7 +268,7 @@ class AtlasService:
                 listed_seller_name=inspection.seller_name if inspection and inspection.status == "inspected" else None,
                 inspection_status=inspection.status if inspection else "manual_review_required",
                 inspection_url=inspection.inspected_url if inspection and inspection.status == "inspected" else None,
-                selected_options=(payload.selected_options or "Options not selected; simulation uses listing only") if payload.simulation_checkout else payload.selected_options,
+                selected_options=(payload.selected_options or NO_OPTIONS) if payload.simulation_checkout else payload.selected_options,
                 simulation_only=payload.simulation_checkout,
                 capture_source=candidate["capture_source"],
                 page_price_paise=candidate["page_price_paise"],
@@ -409,10 +416,13 @@ class AtlasService:
         self._event(conn, "simulated_payment_recorded", row["mandate_id"], row["proposal_id"], "approved", {"transaction_id": transaction_id, "amount_paise": amount})
         return transaction_id
 
-    def _tell_paid(self, conn, mandate_id: str, amount: int, what: str) -> None:
+    def _tell_paid(self, conn, mandate_id: str, purchase_id: str, paid_at: datetime, items: list[tuple[Product, int]]) -> None:
+        """One message with what is left of the limit, then the bill."""
         row = conn.execute("SELECT * FROM mandates WHERE mandate_id=?", (mandate_id,)).fetchone()
-        record(conn, self.user_id, f"{rupees(amount)} paid {what} from {self._account_name(row['bank_account_id'])}. "
-                                   f"Mandate {rupees(row['max_total_paise'])}, {rupees(row['reserve_remaining_paise'])} left.")
+        paid, account = sum(product.price_paise * quantity for product, quantity in items), self._account_name(row["bank_account_id"])
+        record_payment(conn, self.user_id, mandate=row["max_total_paise"], spent_before=row["amount_spent_paise"] - paid, paid=paid, account=account)
+        record_bill(conn, self.user_id, number=bill_no(purchase_id, paid_at), paid_at=paid_at, account=account,
+                    items=[(product.name, _seller_name(product), None if product.selected_options == NO_OPTIONS else product.selected_options, quantity, product.price_paise) for product, quantity in items])
 
     def review(self, proposal_id: str, action: str) -> PurchaseResult:
         with database() as conn:
@@ -440,7 +450,7 @@ class AtlasService:
                 conn.commit()
                 return PurchaseResult(proposal_id=proposal_id, status=DecisionStatus.BLOCKED, message="ATLAS blocked payment at approval time: " + ", ".join(reasons))
             transaction_id = self._settle(conn, row, product, now)
-            self._tell_paid(conn, row["mandate_id"], product.price_paise, f"to {TRUSTED_HOSTS.get(product.seller, product.seller)}")
+            self._tell_paid(conn, row["mandate_id"], proposal_id, now, [(product, row["quantity"])])
             conn.commit()
             return PurchaseResult(proposal_id=proposal_id, status=DecisionStatus.APPROVED, message="Simulated payment recorded. No real money was moved.", simulated_transaction_id=transaction_id)
 
@@ -484,9 +494,8 @@ class AtlasService:
                 self._settle(conn, row, product, now)
             paid_for = json_load(order["cart_item_ids_json"])
             conn.execute(f"DELETE FROM cart_items WHERE user_id=? AND cart_item_id IN ({','.join('?' * len(paid_for))})", (self.user_id, *paid_for))
-            pieces = sum(row["quantity"] for row in rows)
             self._event(conn, "order_paid", mandate_id, None, "approved", {"order_id": order_id, "total_paise": total})
-            self._tell_paid(conn, mandate_id, total, f"for {pieces} item{'s' if pieces > 1 else ''}")
+            self._tell_paid(conn, mandate_id, order_id, now, [(product, row["quantity"]) for row, product, _ in checked])
             result = close(conn, DecisionStatus.APPROVED, "Simulated payment recorded. No real money was moved.")
             return result.model_copy(update={"simulated_transaction_id": f"order_{order_id[:8]}"})
 
@@ -510,7 +519,8 @@ class AtlasService:
         """Approved payments, newest first. The products of one order are one purchase."""
         with database() as conn:
             rows = conn.execute(
-                """SELECT p.order_id,p.proposal_id,p.quantity,p.product_json,y.amount_paise,y.created_at,m.bank_account_id
+                """SELECT p.order_id,p.proposal_id,p.quantity,p.product_json,y.amount_paise,y.created_at,m.bank_account_id,m.max_total_paise,
+                (SELECT SUM(e.amount_paise) FROM payments e WHERE e.mandate_id=y.mandate_id AND e.created_at<=y.created_at) AS spent_paise
                 FROM payments y JOIN proposals p USING(proposal_id) JOIN mandates m ON m.mandate_id=y.mandate_id
                 WHERE m.user_id=? ORDER BY y.created_at DESC,p.rowid LIMIT 500""", (self.user_id,)).fetchall()
         products = [Product.model_validate(json_load(row["product_json"])) for row in rows]
@@ -521,11 +531,13 @@ class AtlasService:
             if key not in purchases:
                 account = get_account(self.user_id, row["bank_account_id"]) if row["bank_account_id"] else None
                 purchases[key] = {"purchase_id": key, "paid_at": row["created_at"], "bank_account_id": row["bank_account_id"],
-                                  "account_ending": account["account_number"][-4:] if account else None, "total_paise": 0, "items": []}
+                                  "account_ending": account["account_number"][-4:] if account else None, "total_paise": 0,
+                                  "bill_no": bill_no(key, datetime.fromisoformat(row["created_at"])),
+                                  "mandate_total_paise": row["max_total_paise"], "mandate_left_paise": row["max_total_paise"] - row["spent_paise"], "items": []}
             item = saved.get(product.source_url or "", {})
             purchases[key]["total_paise"] += row["amount_paise"]
             purchases[key]["items"].append({
-                "name": product.name, "seller": product.allowlisted_site or product.seller, "quantity": row["quantity"],
+                "name": product.name, "seller": _seller_name(product), "quantity": row["quantity"],
                 "price_paise": product.price_paise, "category": item.get("category", product.category),
                 "item_id": item.get("item_id"), "image_url": item.get("image_url")})
         return list(purchases.values())

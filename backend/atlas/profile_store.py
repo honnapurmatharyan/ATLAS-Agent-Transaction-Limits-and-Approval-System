@@ -4,9 +4,8 @@ Names and phone numbers are encrypted with Windows DPAPI for the current Windows
 protect against malware or processes running as that same user. The other databases refer to a user
 only by a random id.
 
-Logging in takes a one-time code. Once a profile is linked to Telegram the code goes there, which shows that
-the person can read that chat; it does not prove who owns the phone number. Until then, and when sending
-fails, the code is shown on screen and only keeps profiles apart.
+Logging in takes a one-time code, sent to the Telegram chat of the typed phone number. Which chat that is
+comes from Telegram itself: the person shares the number of their own account with the bot once.
 """
 from __future__ import annotations
 
@@ -29,8 +28,7 @@ SESSION_LIFETIME = timedelta(days=7)
 CODE_LIFETIME = timedelta(minutes=5)
 CODE_TRIES = 5
 RESEND_AFTER = timedelta(seconds=30)
-LINK_LIFETIME = timedelta(minutes=10)
-LINK_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # none that look alike
+SHARE_LIFETIME = timedelta(minutes=10)  # to open the bot and share the number
 CODE_WINDOW, CODES_PER_WINDOW = timedelta(minutes=15), 5
 
 
@@ -125,11 +123,13 @@ def initialize_profile_store() -> None:
           code_hash TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 0,
           created_at TEXT NOT NULL, expires_at TEXT NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS telegram_links (
-          user_id TEXT PRIMARY KEY REFERENCES profiles(user_id) ON DELETE CASCADE, encrypted_chat BLOB NOT NULL, linked_at TEXT NOT NULL
+        DROP TABLE IF EXISTS telegram_links;  -- replaced by telegram_phones, which holds proven numbers
+        DROP TABLE IF EXISTS telegram_codes;
+        CREATE TABLE IF NOT EXISTS telegram_phones (
+          phone_key TEXT PRIMARY KEY, encrypted_chat BLOB NOT NULL, linked_at TEXT NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS telegram_codes (
-          user_id TEXT PRIMARY KEY REFERENCES profiles(user_id) ON DELETE CASCADE, code_hash TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL
+        CREATE TABLE IF NOT EXISTS telegram_waiting (
+          phone_key TEXT PRIMARY KEY, expires_at TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS phone_lookup_key (
           key_id INTEGER PRIMARY KEY CHECK(key_id=1), encrypted_key BLOB NOT NULL
@@ -171,11 +171,12 @@ def sign_in(full_name: str, phone: str) -> tuple[str, bool]:
         return user_id, True
 
 
-def create_code(full_name: str, phone: str) -> tuple[str, str, str | None]:
-    """Return (challenge, code, user_id or None for a new number) for a login. The challenge stays with the browser that asked, and only
-    hashes of both are stored. A new code ends the earlier ones. No profile is made until a code is used."""
+def start_login(full_name: str, phone: str, again: bool = False) -> tuple[str, int | None]:
+    """Return (challenge, Telegram chat of this number or None). The challenge stays with the browser that asked, and only
+    its hash is stored. A new login ends the earlier ones. No code exists yet, and no profile is made until one is used.
+    again: replaces the login just started for the same request, so it does not have to wait."""
     now = datetime.now(UTC)
-    challenge, code = secrets.token_urlsafe(24), f"{secrets.randbelow(1_000_000):06d}"
+    challenge = secrets.token_urlsafe(24)
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         key = _phone_key(conn, phone)
@@ -185,16 +186,56 @@ def create_code(full_name: str, phone: str) -> tuple[str, str, str | None]:
         conn.execute("DELETE FROM login_codes WHERE created_at<=?", ((now - CODE_WINDOW).isoformat(),))
         asked = [datetime.fromisoformat(r["created_at"]) for r in
                  conn.execute("SELECT created_at FROM login_codes WHERE phone_key=? ORDER BY created_at", (key,))]
-        if asked and now < asked[-1] + RESEND_AFTER:
+        if asked and not again and now < asked[-1] + RESEND_AFTER:
             raise CodeWaitError(f"Wait {int((asked[-1] + RESEND_AFTER - now).total_seconds()) + 1} seconds before asking for another code.")
-        if len(asked) >= CODES_PER_WINDOW:
+        if not again and len(asked) >= CODES_PER_WINDOW:
             minutes = int((asked[0] + CODE_WINDOW - now).total_seconds() // 60) + 1
             raise CodeWaitError(f"Too many codes were asked for. Try again in {minutes} minute{'s' if minutes > 1 else ''}.")
         conn.execute("UPDATE login_codes SET ended=1 WHERE phone_key=?", (key,))
         conn.execute("INSERT INTO login_codes(challenge_hash,phone_key,encrypted_payload,code_hash,created_at,expires_at) VALUES(?,?,?,?,?,?)",
-                     (_token_hash(challenge), key, _seal(full_name, phone), _token_hash(f"{challenge}:{code}"),
-                      now.isoformat(), (now + CODE_LIFETIME).isoformat()))
-    return challenge, code, row["user_id"] if row else None
+                     (_token_hash(challenge), key, _seal(full_name, phone), NO_CODE,
+                      now.isoformat(), (now + SHARE_LIFETIME).isoformat()))
+        return challenge, _chat(conn, key)
+
+
+NO_CODE = ""  # in login_codes.code_hash: the login still waits for its code
+
+
+def _open_login(conn: sqlite3.Connection, column: str, value: str) -> sqlite3.Row | None:
+    return conn.execute(f"SELECT * FROM login_codes WHERE {column}=? AND ended=0 AND tries<? AND expires_at>? ORDER BY created_at DESC",
+                        (value, CODE_TRIES, datetime.now(UTC).isoformat())).fetchone()
+
+
+def _issue(conn: sqlite3.Connection, login: sqlite3.Row) -> str:
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    conn.execute("UPDATE login_codes SET code_hash=?,expires_at=? WHERE challenge_hash=?",
+                 (_token_hash(f"{login['challenge_hash']}:{code}"), (datetime.now(UTC) + CODE_LIFETIME).isoformat(), login["challenge_hash"]))
+    return code
+
+
+def issue_code(challenge: str) -> str:
+    """Make the code for a login. The caller sends it to the number's own chat, and never to the browser."""
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        login = _open_login(conn, "challenge_hash", _token_hash(challenge))
+        if login is None:
+            raise CodeError("This login has ended. Ask for a new code.")
+        return _issue(conn, login)
+
+
+def code_for_owner(phone: str) -> str | None:
+    """A code for the open login of this number, for scripts/login_help.py only. No endpoint may use it."""
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        login = _open_login(conn, "phone_key", _phone_key(conn, phone))
+        return _issue(conn, login) if login else None
+
+
+def login_state(challenge: str) -> str:
+    """"connect" while the login waits for its number to be shared, "code" once there is a code, or "ended"."""
+    with _connect() as conn:
+        login = _open_login(conn, "challenge_hash", _token_hash(challenge))
+    return "ended" if login is None else "connect" if login["code_hash"] == NO_CODE else "code"
 
 
 def use_code(challenge: str, code: str) -> tuple[str, bool]:
@@ -202,9 +243,10 @@ def use_code(challenge: str, code: str) -> tuple[str, bool]:
     problem = "This code has ended. Ask for a new one."
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT * FROM login_codes WHERE challenge_hash=? AND ended=0 AND tries<? AND expires_at>?",
-                           (_token_hash(challenge), CODE_TRIES, datetime.now(UTC).isoformat())).fetchone()
-        if row and hmac.compare_digest(row["code_hash"], _token_hash(f"{challenge}:{code}")):
+        row = _open_login(conn, "challenge_hash", _token_hash(challenge))
+        if row and row["code_hash"] == NO_CODE:
+            problem = "Your code has not been sent yet."
+        elif row and hmac.compare_digest(row["code_hash"], _token_hash(f"{row['challenge_hash']}:{code}")):
             conn.execute("DELETE FROM login_codes WHERE phone_key=?", (row["phone_key"],))
             problem = None
         elif row:
@@ -218,44 +260,63 @@ def use_code(challenge: str, code: str) -> tuple[str, bool]:
     return sign_in(who["full_name"], who["phone"])
 
 
-def create_telegram_code(user_id: str) -> str:
-    """A one-time code that links the chat it is sent from. A new one replaces the last."""
-    code = "".join(secrets.choice(LINK_LETTERS) for _ in range(8))
-    with _connect() as conn:
-        conn.execute("INSERT OR REPLACE INTO telegram_codes(user_id,code_hash,expires_at) VALUES(?,?,?)",
-                     (user_id, _token_hash(code), (datetime.now(UTC) + LINK_LIFETIME).isoformat()))
-    return code
+def _chat(conn: sqlite3.Connection, phone_key: str) -> int | None:
+    row = conn.execute("SELECT encrypted_chat FROM telegram_phones WHERE phone_key=?", (phone_key,)).fetchone()
+    return int(_unprotect(row["encrypted_chat"])) if row else None
 
 
-def telegram_code_open(user_id: str) -> bool:
-    with _connect() as conn:
-        return conn.execute("SELECT 1 FROM telegram_codes WHERE user_id=? AND expires_at>?",
-                            (user_id, datetime.now(UTC).isoformat())).fetchone() is not None
-
-
-def use_telegram_code(text: str, chat_id: int) -> bool:
-    """Link a chat to the profile whose open code it sent. False for any other text."""
-    code, now = "".join(ch for ch in text.upper() if ch.isalnum()), datetime.now(UTC).isoformat()
+def share_phone(phone: str, chat_id: int) -> tuple[bool, str | None]:
+    """Remember the chat of a number that Telegram says belongs to it. Returns (was ATLAS waiting for this number,
+    the code of its waiting login). Nothing is kept about a number ATLAS did not wait for."""
+    now = datetime.now(UTC).isoformat()
     with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("DELETE FROM telegram_codes WHERE code_hash=? AND expires_at>? RETURNING user_id", (_token_hash(code), now)).fetchone()
-        if row is None:
-            return False
-        conn.execute("INSERT OR REPLACE INTO telegram_links(user_id,encrypted_chat,linked_at) VALUES(?,?,?)",
-                     (row["user_id"], _protect(str(chat_id).encode()), now))
-    return True
+        key = _phone_key(conn, phone)
+        login = _open_login(conn, "phone_key", key)
+        asked = conn.execute("DELETE FROM telegram_waiting WHERE phone_key=? AND expires_at>? RETURNING 1", (key, now)).fetchone()
+        if login is None and asked is None:
+            return False, None
+        conn.execute("INSERT OR REPLACE INTO telegram_phones(phone_key,encrypted_chat,linked_at) VALUES(?,?,?)",
+                     (key, _protect(str(chat_id).encode()), now))
+        return True, _issue(conn, login) if login and login["code_hash"] == NO_CODE else None
+
+
+def _own_key(conn: sqlite3.Connection, user_id: str) -> str:
+    row = conn.execute("SELECT phone_key FROM profiles WHERE user_id=?", (user_id,)).fetchone()
+    return row["phone_key"] if row else ""
+
+
+def wait_for_phone(user_id: str) -> None:
+    """A signed-in user wants to connect Telegram: accept their own number for the next ten minutes."""
+    with _connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO telegram_waiting(phone_key,expires_at) VALUES(?,?)",
+                     (_own_key(conn, user_id), (datetime.now(UTC) + SHARE_LIFETIME).isoformat()))
+
+
+def waiting_for_phone(user_id: str) -> bool:
+    with _connect() as conn:
+        return conn.execute("SELECT 1 FROM telegram_waiting WHERE phone_key=? AND expires_at>?",
+                            (_own_key(conn, user_id), datetime.now(UTC).isoformat())).fetchone() is not None
 
 
 def telegram_chat(user_id: str) -> int | None:
     with _connect() as conn:
-        row = conn.execute("SELECT encrypted_chat FROM telegram_links WHERE user_id=?", (user_id,)).fetchone()
-    return int(_unprotect(row["encrypted_chat"])) if row else None
+        return _chat(conn, _own_key(conn, user_id))
+
+
+def forget_chat(chat_id: int) -> None:
+    """The person blocked the bot, so their number has to be shared again."""
+    with _connect() as conn:
+        for row in conn.execute("SELECT phone_key,encrypted_chat FROM telegram_phones").fetchall():
+            if int(_unprotect(row["encrypted_chat"])) == chat_id:
+                conn.execute("DELETE FROM telegram_phones WHERE phone_key=?", (row["phone_key"],))
 
 
 def unlink_telegram(user_id: str) -> None:
     with _connect() as conn:
-        conn.execute("DELETE FROM telegram_links WHERE user_id=?", (user_id,))
-        conn.execute("DELETE FROM telegram_codes WHERE user_id=?", (user_id,))
+        key = _own_key(conn, user_id)
+        conn.execute("DELETE FROM telegram_phones WHERE phone_key=?", (key,))
+        conn.execute("DELETE FROM telegram_waiting WHERE phone_key=?", (key,))
 
 
 def read_profile(user_id: str) -> dict:
