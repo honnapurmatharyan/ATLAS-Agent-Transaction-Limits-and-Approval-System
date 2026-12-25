@@ -136,7 +136,7 @@ export function startScene(canvas: HTMLCanvasElement, still: boolean) {
     // Fill the screen, then keep the subject clear of the text and panels.
     const sx = Math.min(1, screen / image) / zoom, sy = Math.min(1, image / screen) / zoom
     const place = (want: number, size: number) => Math.min(1 - size / 2, Math.max(size / 2, want))
-    const x = place((image > 1 && which !== 'valley' && which !== 'baubles' ? which === 'eve' && screen < .9 ? .565 : .62 : image > 1 && screen < image * .9 ? .62 : .5) + lookX * .02, sx), y = place((which === 'eve' ? 0 : .5) + lookY * .014, sy)
+    const x = place((image > 1 && which !== 'valley' && which !== 'baubles' ? which === 'eve' && screen < .9 ? .565 : mode === 'login' && which === 'lantern' && screen > 1.1 ? .35 : .62 : image > 1 && screen < image * .9 ? .62 : .5) + lookX * .02, sx), y = place((which === 'eve' ? 0 : .5) + lookY * .014, sy)
     picture(''); gl.uniform3fv(picture('flash'), which === 'valley' ? flash : [0, 0, 0])
     if (which === 'valley') view = [sx, sy, x, y]
     gl.uniform4f(picture('frame'), sx, sy, x, y); gl.uniform1f(picture('alpha'), alpha)

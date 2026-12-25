@@ -2,7 +2,7 @@
 // It has its own name and look on purpose. A security testbed should not imitate a
 // real payment app, and it never asks for a UPI PIN or any real payment credential.
 import { useEffect, useRef, useState } from 'react'
-import { type BankAccount, PayFrom, accountLabel } from './Account'
+import { type BankAccount, accountLabel } from './Account'
 
 export type PayWallet = { balance_paise: number; available_paise: number; reserved_paise: number }
 export type PayLedgerEntry = { entry_id: string; entry_type: string; owner_name: string; amount_paise: number; balance_delta_paise: number; reserved_delta_paise: number; created_at: string }
@@ -14,24 +14,19 @@ export type PayItem = { id: string; name: string; quantity: number; price_paise:
 export type PayResult = { status: string; message: string; simulated_transaction_id?: string }
 
 export type AtlasPayView =
-  | { kind: 'wallet' }
   | { kind: 'mandate'; draft: MandateDraft; why?: string }
   | { kind: 'message'; text: string }
   | { kind: 'pay'; request: PayRequest }
 
 type Props = {
   view: AtlasPayView
-  /** The bank account being paid from, its demo money, and the ones the user can switch to. */
+  /** The bank account being paid from and its demo money. */
   payFrom: BankAccount
-  accounts: BankAccount[]
-  onPayFrom: (id: string) => void
   wallet?: PayWallet
-  ledger: PayLedgerEntry[]
   mandate: PayMandate | null
   onClose: () => void
   onApproveMandate: (draft: MandateDraft) => Promise<PayMandate | null>
   onPay: (action: 'approve' | 'reject') => Promise<PayResult | null>
-  onRevoke: () => Promise<void>
   /** Given when a larger limit would allow the blocked purchase. */
   raise?: { label: string; open: () => void }
   /** Given when the price is above any limit this account could have. */
@@ -60,19 +55,12 @@ export const humanize = (code: string) => code.startsWith('MISSING_REQUIRED_FEAT
   ? `Missing a feature you required: ${code.split(':').slice(1).join(':')}`
   : REASONS[code] ?? (/^[A-Z_]+$/.test(code) ? code.replaceAll('_', ' ').toLowerCase() : code)
 
-function entryLabel(entry: PayLedgerEntry) {
-  if (entry.reserved_delta_paise > 0) return { text: 'Set aside for your limit', amount: `−${inr(entry.amount_paise)}`, tone: 'hold' }
-  if (entry.reserved_delta_paise < 0 && entry.balance_delta_paise === 0) return { text: 'Unused money returned', amount: `+${inr(entry.amount_paise)}`, tone: 'in' }
-  if (entry.balance_delta_paise < 0) return { text: 'Paid', amount: `−${inr(entry.amount_paise)}`, tone: 'out' }
-  return { text: entry.entry_type === 'SIMULATED_INITIAL_CREDIT' ? 'Demo money added' : 'Received', amount: `+${inr(entry.amount_paise)}`, tone: 'in' }
-}
-
 function Items({ items }: { items: PayItem[] }) {
   return <ul className="ap-items">{items.map(item => <li key={item.id}><span>{item.quantity > 1 && `${item.quantity} × `}{item.name}</span><b>{inr(item.price_paise * item.quantity)}</b>
     {item.reasons.map(code => <p className="warning" key={code}>{humanize(code)}</p>)}</li>)}</ul>
 }
 
-export default function AtlasPay({ view, payFrom, accounts, onPayFrom, overCap, wallet, ledger, mandate, onClose, onApproveMandate, onPay, onRevoke, raise }: Props) {
+export default function AtlasPay({ view, payFrom, overCap, wallet, mandate, onClose, onApproveMandate, onPay, raise }: Props) {
   const [stage, setStage] = useState<'review' | 'working' | 'done'>('review')
   const [doneMandate, setDoneMandate] = useState<PayMandate | null>(null)
   const [payResult, setPayResult] = useState<PayResult | null>(null)
@@ -111,25 +99,6 @@ export default function AtlasPay({ view, payFrom, accounts, onPayFrom, overCap, 
       </aside>
       <section className="ap-right">
         <button className="icon-button" type="button" aria-label="Close" disabled={working} onClick={onClose}>×</button>
-
-        {view.kind === 'wallet' && <>
-          <h2>Spending limit</h2>
-          <PayFrom accounts={accounts} value={payFrom.account_id} onChange={onPayFrom} />
-          {mandate?.status === 'active' ? <>
-            <div className="ap-rows">
-              <div><span>Spent</span><b>{inr(mandate.amount_spent_paise)} of {inr(mandate.max_total_paise)}</b></div>
-              <div><span>Per item</span><b>{inr(mandate.max_per_transaction_paise)}</b></div>
-              <div><span>Ends</span><b>{date(mandate.expires_at)}</b></div>
-            </div>
-            <div className="ap-meter"><i style={{ width: `${Math.min(100, (mandate.amount_spent_paise / mandate.max_total_paise) * 100)}%` }} /></div>
-            <div><button className="button quiet" type="button" disabled={working} onClick={async () => { setStage('working'); await onRevoke(); setStage('review') }}>Remove limit</button></div>
-          </> : <p className="ap-muted">No limit is set, so ATLAS cannot spend anything from this account. It can be up to {inr(payFrom.limit_cap_paise)}.</p>}
-          <h3>Activity</h3>
-          <div className="ap-activity">{ledger.filter(e => !e.owner_name.toLowerCase().startsWith('merchant') && e.entry_type !== 'SIMULATED_MERCHANT_CREDIT').slice(0, 6).map(entry => {
-            const label = entryLabel(entry)
-            return <div key={entry.entry_id}><span><b>{label.text}</b><small>{date(entry.created_at)}</small></span><strong className={`ap-${label.tone}`}>{label.amount}</strong></div>
-          })}{ledger.length === 0 && <p className="ap-muted">Nothing yet.</p>}</div>
-        </>}
 
         {view.kind === 'mandate' && stage !== 'done' && <>
           <h2>Approve this limit?</h2>

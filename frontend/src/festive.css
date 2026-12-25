@@ -89,7 +89,7 @@ a.wordmark:hover::before{transform:rotate(-24deg) scale(1.14)}
 .select-list .at{background:rgba(226,200,150,.14)}
 .select-list [aria-selected=true]{color:var(--pale);font-weight:600}
 .select-list [aria-selected=true]::after{content:'';position:absolute;right:16px;top:50%;width:6px;height:11px;margin-top:-8px;border:solid var(--gold);border-width:0 2px 2px 0;transform:rotate(42deg)}
-.ap-right .pay-from>button{flex:1}.confirm .select{display:grid;gap:6px}
+.confirm .select{display:grid;gap:6px}
 
 /* Openings between the products, where the scene behind shows one of its places */
 .shop{position:relative}

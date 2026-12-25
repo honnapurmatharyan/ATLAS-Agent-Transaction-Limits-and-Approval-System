@@ -372,6 +372,6 @@ export default function App({ account }: { account: Account }) {
       onChooseWeb={(item, forNeed) => { select(item, forNeed); openCheckout() }}
       onQuickBuy={(item, forNeed) => buy({ item, need: forNeed })} />
     <Toasts check={happened} notice={notice} />
-    {payView && <AtlasPay key={payView.kind === 'pay' ? payView.request.proposal_id : payView.kind} view={payView} raise={raiseLimit()} overCap={overCap()} accounts={banks} payFrom={payFrom} onPayFrom={choosePayFrom} wallet={customer} ledger={ledger.filter(e => e.account_id === customer?.account_id)} mandate={active} onClose={closePay} onApproveMandate={approveLimit} onPay={review} onRevoke={revokeMandate} />}
+    {payView && <AtlasPay key={payView.kind === 'pay' ? payView.request.proposal_id : payView.kind} view={payView} raise={raiseLimit()} overCap={overCap()} payFrom={payFrom} wallet={customer} mandate={active} onClose={closePay} onApproveMandate={approveLimit} onPay={review} />}
   </>
 }
