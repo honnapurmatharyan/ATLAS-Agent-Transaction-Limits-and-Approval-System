@@ -8,7 +8,9 @@ export type PayWallet = { balance_paise: number; available_paise: number; reserv
 export type PayLedgerEntry = { entry_id: string; entry_type: string; owner_name: string; amount_paise: number; balance_delta_paise: number; reserved_delta_paise: number; created_at: string }
 export type PayMandate = { mandate_id: string; max_total_paise: number; max_per_transaction_paise: number; amount_spent_paise: number; reserve_remaining_paise: number; approved_sellers: string[]; status: string; expires_at: string }
 export type MandateDraft = { bank_account_id: string; max_total_paise: number; max_per_transaction_paise: number; duration_days: number; approved_sellers: string[]; acknowledged_unknown_sellers?: string[] }
-export type PayRequest = { proposal_id: string; product_name: string; seller: string; seller_label?: string | null; price_paise: number; selected_options?: string | null; reason_codes: string[]; policy_status: string; simulation_only?: boolean }
+export type PayRequest = { proposal_id: string; product_name: string; seller: string; seller_label?: string | null; price_paise: number; selected_options?: string | null; reason_codes: string[]; policy_status: string; simulation_only?: boolean; items?: PayItem[] }
+/** One product of an order from the cart. */
+export type PayItem = { id: string; name: string; quantity: number; price_paise: number; reasons: string[] }
 export type PayResult = { status: string; message: string; simulated_transaction_id?: string }
 
 export type AtlasPayView =
@@ -48,6 +50,8 @@ const REASONS: Record<string, string> = {
   MANDATE_INACTIVE_OR_EXPIRED: 'Your spending limit was removed or has expired',
   LIVE_SEARCH_RESULT_EXPIRED_OR_CHANGED: 'This product was chosen too long ago. Choose it again',
   USER_SELECTED_OPTIONS_MISSING: 'The product options were not confirmed',
+  ORDER_BLOCKED: 'Another item in this order is not allowed',
+  ORDER_CHANGED: 'The order changed. Open your cart and try again',
   BANK_ACCOUNT_REMOVED: 'The bank account was removed',
   LIMIT_ABOVE_ACCOUNT_CAP: 'The spending limit is higher than this type of account allows. Remove it and set a new one',
   PRODUCT_INSPECTION_EXPIRED_OR_CHANGED: 'The checked product details changed',
@@ -61,6 +65,11 @@ function entryLabel(entry: PayLedgerEntry) {
   if (entry.reserved_delta_paise < 0 && entry.balance_delta_paise === 0) return { text: 'Unused money returned', amount: `+${inr(entry.amount_paise)}`, tone: 'in' }
   if (entry.balance_delta_paise < 0) return { text: 'Paid', amount: `−${inr(entry.amount_paise)}`, tone: 'out' }
   return { text: entry.entry_type === 'SIMULATED_INITIAL_CREDIT' ? 'Demo money added' : 'Received', amount: `+${inr(entry.amount_paise)}`, tone: 'in' }
+}
+
+function Items({ items }: { items: PayItem[] }) {
+  return <ul className="ap-items">{items.map(item => <li key={item.id}><span>{item.quantity > 1 && `${item.quantity} × `}{item.name}</span><b>{inr(item.price_paise * item.quantity)}</b>
+    {item.reasons.map(code => <p className="warning" key={code}>{humanize(code)}</p>)}</li>)}</ul>
 }
 
 export default function AtlasPay({ view, payFrom, accounts, onPayFrom, overCap, wallet, ledger, mandate, onClose, onApproveMandate, onPay, onRevoke, raise }: Props) {
@@ -147,6 +156,7 @@ export default function AtlasPay({ view, payFrom, accounts, onPayFrom, overCap, 
 
         {view.kind === 'pay' && blocked && <>
           <h2>ATLAS blocked this purchase</h2>
+          {view.request.items && <Items items={view.request.items} />}
           <ul className="warning">{[...new Set(view.request.reason_codes.map(humanize))].map(reason => <li key={reason}>{reason}</li>)}</ul>
           {overCap && <p className="ap-muted">{overCap}</p>}
           <div className="ap-actions"><button className="button quiet" type="button" onClick={onClose}>Close</button>{raise && <button className="button" type="button" onClick={raise.open}>{raise.label}</button>}</div>
@@ -154,13 +164,14 @@ export default function AtlasPay({ view, payFrom, accounts, onPayFrom, overCap, 
 
         {view.kind === 'pay' && !blocked && stage !== 'done' && <>
           <h2>Confirm payment</h2>
+          {view.request.items && <Items items={view.request.items} />}
           {mandate && <div className="ap-rows">
             <div><span>From</span><b>{accountLabel(payFrom)}</b></div>
-            <div><span>Within your limit per item</span><b>{inr(mandate.max_per_transaction_paise)}</b></div>
+            {!view.request.items && <div><span>Within your limit per item</span><b>{inr(mandate.max_per_transaction_paise)}</b></div>}
             <div><span>Left after this</span><b>{inr(Math.max(0, mandate.max_total_paise - mandate.amount_spent_paise - view.request.price_paise))}</b></div>
           </div>}
           <p className="ap-muted">ATLAS checks the seller, your limits and your request again when you pay.</p>
-          {view.request.simulation_only && <p className="warning">This price was not checked at the store today.</p>}
+          {view.request.simulation_only && <p className="warning">{view.request.items ? 'These prices were' : 'This price was'} not checked at the store today.</p>}
           {failure && <p className="warning" role="alert">{failure}</p>}
           <div className="ap-actions"><button className="button quiet" type="button" disabled={working} onClick={() => pay('reject')}>Decline</button><button className="button" type="button" disabled={working} onClick={() => pay('approve')}>{working ? 'Paying…' : `Pay ${inr(view.request.price_paise)}`}</button></div>
         </>}

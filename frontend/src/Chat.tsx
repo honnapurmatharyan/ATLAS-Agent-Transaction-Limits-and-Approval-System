@@ -171,7 +171,7 @@ export default function Chat({ api, walletRupees, canQuickBuy, asked, onChooseWe
             <div>{item.indicative_price_paise ? <strong>{price(item.indicative_price_paise)}</strong> : <small>Price not known</small>}<small>{item.allowlisted_site}</small></div>
             {item.seller_trust === 'unknown' && <p className="warning">Unknown seller</p>}
             <div className="chat-row">
-              <button className="button" type="button" onClick={() => { (canQuickBuy(item) ? onQuickBuy : onChooseWeb)(item, message.web!.need); setOpen(false) }}>Add to cart</button>
+              <button className="button" type="button" onClick={() => { (canQuickBuy(item) ? onQuickBuy : onChooseWeb)(item, message.web!.need); setOpen(false) }}>Buy now</button>
             </div>
           </li>)}</ul>}
           {(message.items || message.web) && <div className="chat-row">

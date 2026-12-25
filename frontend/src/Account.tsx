@@ -1,6 +1,8 @@
 // Logging in, the first bank account, and the profile page. Nothing of ATLAS is shown before login.
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 import App from './App'
+import Messages from './Messages'
+import './shop.css'
 import Select from './Select'
 
 export type BankAccount = { account_id: string; bank_name: string; account_type: 'savings' | 'current'; account_number: string; ifsc: string; limit_cap_paise: number }
@@ -8,11 +10,12 @@ export type Me = { full_name: string; phone: string; created_at: string; bank_ac
 export type Account = { me: Me; reload: () => Promise<void>; logOut: () => Promise<void> }
 
 const API = '/api'
+type LoginCode = { challenge: string; resend_in: number; sent_to: 'telegram' | 'screen'; message: string | null }
 type Bank = { name: string; group: string; also: string }
 const NOT_RUNNING = 'ATLAS is not running. Start it, then try again.'
 
 /** Sends a request and returns its answer, or throws an error whose message can be shown as it is. */
-async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(`${API}${path}`, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined })
     .catch(() => { throw new Error(NOT_RUNNING) })
   const data = await response.json().catch(() => ({}))
@@ -73,20 +76,44 @@ function Room({ children }: { children: ReactNode }) {
 function Login({ onIn }: { onIn: (me: Me) => void }) {
   const [name, setName] = useState('')
   const [phone, setPhone] = useState('')
+  const [sent, setSent] = useState<LoginCode | null>(null)
+  const [code, setCode] = useState('')
+  const [wait, setWait] = useState(0)
   const { busy, error, run } = useSend()
+  useEffect(() => {
+    if (wait <= 0) return
+    const timer = window.setTimeout(() => setWait(wait - 1), 1000)
+    return () => window.clearTimeout(timer)
+  }, [wait])
+  const askForCode = () => run(async () => {
+    const next = await send<LoginCode>('POST', '/auth/code', { full_name: name, phone })
+    setSent(next); setCode(''); setWait(next.resend_in)
+  })
   function submit(event: FormEvent) {
     event.preventDefault()
-    run(async () => onIn(await send<Me>('POST', '/auth/login', { full_name: name, phone })))
+    if (!sent) askForCode()
+    else run(async () => onIn(await send<Me>('POST', '/auth/login', { challenge: sent.challenge, code })))
   }
+  if (sent) return <Room>
+    <h1>Enter your code</h1>
+    {sent.message ? <p className="code-message" role="status">{sent.message}</p> : <p className="small" role="status">We sent a 6-digit code to your Telegram.</p>}
+    <form className="fields" onSubmit={submit}>
+      <label>Login code<input key={sent.challenge} className="code-input" autoFocus required inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} /></label>
+      {error && <p className="warning" role="alert">{error}</p>}
+      <button className="button gold-button" type="submit" disabled={busy || code.length !== 6}>{busy ? 'Opening…' : 'Log in'}</button>
+      <div className="code-links"><button className="link" type="button" disabled={busy || wait > 0} onClick={askForCode}>{wait > 0 ? `New code in ${wait} s` : 'Send a new code'}</button><button className="link" type="button" onClick={() => setSent(null)}>Change number</button></div>
+    </form>
+    {sent.message && <p className="small">The code shows here until you connect Telegram on your profile page.</p>}
+  </Room>
   return <Room>
     <h1>Log in</h1>
     <form className="fields" onSubmit={submit}>
       <label>Name<input autoFocus required maxLength={80} autoComplete="name" value={name} onChange={e => setName(e.target.value)} /></label>
       <label>Phone number<span className="phone"><i>+91</i><input required type="tel" inputMode="numeric" maxLength={16} autoComplete="tel-national" value={phone} onChange={e => setPhone(e.target.value)} /></span></label>
       {error && <p className="warning" role="alert">{error}</p>}
-      <button className="button gold-button" type="submit" disabled={busy}>{busy ? 'Opening…' : 'Continue'}</button>
+      <button className="button gold-button" type="submit" disabled={busy}>{busy ? 'One moment…' : 'Get a code'}</button>
     </form>
-    <p className="small">A new number starts a new profile. There is no password, so anyone who knows your name and number can open yours on this computer.</p>
+    <p className="small">A new number starts a new profile.</p>
   </Room>
 }
 
@@ -190,5 +217,6 @@ export function ProfilePage({ me, reload, logOut, limit }: Account & { limit?: R
     {error && <p className="warning" role="alert">{error}</p>}
     {adding ? <BankForm holder={me.full_name} onAdded={async () => { await reload(); setAdding(false) }} onCancel={() => setAdding(false)} />
       : <button className="button" type="button" onClick={() => setAdding(true)}>Add a bank account</button>}
+    <Messages />
   </section>
 }
