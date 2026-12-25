@@ -4,14 +4,16 @@ The bot's token is in backend/.env only (scripts/connect_telegram.py puts it the
 every request, so saving a token needs no restart. It never goes to the frontend, the log or an error text.
 
 A bot cannot write first. The owner presses Start in the bot once, and then confirms in ATLAS, while signed in,
-that this Telegram account is theirs. Anyone can write to a bot, so ATLAS never picks a chat by itself, and
-once one is connected it stops reading messages.
+that this Telegram account is theirs. Anyone can write to a bot, so ATLAS never picks a chat by itself. Until
+one is connected, the bot answers everyone with that next step; afterwards it answers only the owner.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
+import threading
 from html import escape
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -111,13 +113,13 @@ def _person_id(token: str, chat: int) -> str:
     return hashlib.sha256(f"{token}:{chat}".encode()).hexdigest()[:24]
 
 
-def _writers() -> dict[str, dict]:
-    """Who wrote to the bot privately in the last day, newest first."""
+def _writers(**which) -> dict[str, dict]:
+    """Who wrote to the bot privately, newest first. Without an offset it is the last day, and stays readable."""
     token = bot_token()
     if token is None:
         return {}
     try:
-        updates = call(token, "getUpdates", offset=-100, timeout=0, allowed_updates=["message"])
+        updates = call(token, "getUpdates", **{"offset": -100, "timeout": 0, **which}, allowed_updates=["message"])
     except TelegramError:
         return {}
     found: dict[str, dict] = {}
@@ -127,7 +129,7 @@ def _writers() -> dict[str, dict]:
         if chat.get("type") != "private" or not isinstance(chat.get("id"), int) or sender.get("id") != chat["id"]:
             continue  # in a group, others would see the login codes
         name = " ".join(f"{sender.get('first_name') or ''} {sender.get('last_name') or ''}".split())[:60]
-        found.setdefault(_person_id(token, chat["id"]), {"chat": chat["id"], "name": name or "No name", "username": sender.get("username")})
+        found.setdefault(_person_id(token, chat["id"]), {"chat": chat["id"], "update_id": update["update_id"], "name": name or "No name", "username": sender.get("username")})
     return found
 
 
@@ -142,3 +144,41 @@ def connect(person_id: str) -> bool:
         return False
     send("ATLAS demo\nThis chat now gets every login code, payment message, bill and order update from ATLAS.")
     return True
+
+
+MOST_ANSWERS = 5  # to one chat that is not connected, so a stranger cannot make ATLAS write forever
+_answered: dict[int, tuple[int, int]] = {}  # chat: (its latest answered message, how many answers)
+
+
+def answer_people() -> None:
+    """Answer new messages to the bot, so it is never silent about what to do next."""
+    owner = owner_chat()
+    # Once connected nobody has to be listed, so messages are taken off Telegram's list after reading them.
+    which = {} if owner is None else {"offset": max((last for last, _ in _answered.values()), default=-1) + 1 or -100, "timeout": 8}
+    for who in _writers(**which).values():
+        chat = who["chat"]
+        last, count = _answered.get(chat, (-1, 0))
+        if who["update_id"] <= last:
+            continue
+        if owner is not None and chat == owner:
+            text = "ATLAS demo\nThis chat is connected. Login codes, payments, bills and order updates come here. To shop, open ATLAS on your laptop."
+        elif owner is None and count < MOST_ANSWERS:
+            text = ("ATLAS demo\nOne step is left. On your laptop, open the ATLAS account page, scroll to Messages and press "
+                    f"This is me next to {who['name']}. If you are not logged in, open ATLAS login help in the ATLAS folder to get a code.")
+        else:
+            text = None
+        try:
+            if text:
+                write(chat, text)
+        except TelegramError as exc:
+            if exc.unsent:
+                continue  # it is tried again on the next round
+        _answered[chat] = (who["update_id"], count + bool(text))
+
+
+def keep_answering(stop: threading.Event) -> None:
+    while not stop.wait(3):
+        try:
+            answer_people()
+        except Exception:  # one failed round must not end the answers
+            logging.getLogger("uvicorn.error").exception("Telegram messages could not be answered")

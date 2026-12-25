@@ -46,7 +46,8 @@ async def lifespan(_: FastAPI):
     initialize_profile_store()
     initialize_bank_store()
     stop = threading.Event()
-    threading.Thread(target=tracking.keep_telling, args=(stop,), daemon=True).start()
+    for work in (tracking.keep_telling, telegram.keep_answering):
+        threading.Thread(target=work, args=(stop,), daemon=True).start()
     yield
     stop.set()
 

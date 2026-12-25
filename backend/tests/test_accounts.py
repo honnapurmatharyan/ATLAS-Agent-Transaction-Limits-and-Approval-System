@@ -65,7 +65,7 @@ class AccountTests(unittest.TestCase):
                 raise self.telegram_error
             self.sent.append((data["chat_id"], data["text"]))
         telegram.ENV_PATH.write_text("OTHER=1\nTELEGRAM_BOT_TOKEN=123456789:" + "x" * 35)
-        for patcher in (patch.object(telegram, "call", call), patch.dict(telegram._names, clear=True)):
+        for patcher in (patch.object(telegram, "call", call), patch.dict(telegram._names, clear=True), patch.dict(telegram._answered, clear=True)):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -234,6 +234,29 @@ class AccountTests(unittest.TestCase):
         self.later(minutes=1)
         TestClient(app).post("/api/auth/code", json=ASHA)
         self.assertEqual(self.sent[-1][0], 77)
+
+    def test_the_bot_answers_what_to_do_next_and_later_only_the_owner(self):
+        profile_store.forget_owner_chat()
+        self.receive(77, text="/start")
+        self.receive(99, "group", text="/start")
+        self.telegram_error = telegram.TelegramError("down", unsent=True)
+        telegram.answer_people()
+        self.telegram_error = None
+        telegram.answer_people(), telegram.answer_people()
+        self.assertEqual([chat for chat, _ in self.sent], [77])
+        self.assertIn("This is me next to Person 77", self.sent[0][1])
+        self.assertIsNone(profile_store.owner_chat())
+        for _ in range(9):
+            self.receive(77, text="hello")
+            telegram.answer_people()
+        self.assertEqual(len(self.sent), telegram.MOST_ANSWERS)
+        profile_store.set_owner_chat(OWNER)
+        self.sent.clear()
+        self.receive(OWNER, text="hi")
+        self.receive(88, text="hi")
+        telegram.answer_people(), telegram.answer_people()
+        self.assertEqual([chat for chat, _ in self.sent], [OWNER])
+        self.assertIn("This chat is connected", self.sent[0][1])
 
     def test_without_a_connected_chat_no_code_is_shown_or_sent(self):
         profile_store.forget_owner_chat()
