@@ -125,6 +125,6 @@ export function AddressBook({ addresses, onEdit, onChanged }: { addresses: Addre
     {addresses.length > 0 && <ul className="tags">{addresses.map(a => <li key={a.address_id} className="tag"><small>{a.label}</small><address><Lines of={a} /></address>
       <div className="chat-row"><button className="link" type="button" aria-label={`Change ${a.label}, ${a.line1}`} onClick={() => onEdit(a)}>Change</button><button className="link" type="button" aria-label={`Remove ${a.label}, ${a.line1}`} onClick={() => remove(a)}>Remove</button></div></li>)}</ul>}
     {error && <p className="warning" role="alert">{error}</p>}
-    <button className="button" type="button" onClick={() => onEdit('new')}>Add an address</button>
+    <button className="button quiet" type="button" onClick={() => onEdit('new')}>Add an address</button>
   </>
 }

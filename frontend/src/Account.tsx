@@ -64,7 +64,7 @@ export default function Gate() {
     await reload()
   }
 
-  if (state === 'offline') return <Room><h1>ATLAS is not running</h1><button className="button gold-button" type="button" onClick={reload}>Try again</button></Room>
+  if (state === 'offline') return <Room><h1>ATLAS is not running</h1><button className="button" type="button" onClick={reload}>Try again</button></Room>
   if (state === 'out') return <Login onIn={enter} />
   if (!me) return null
   if (state === 'setup') return <FirstBank me={me} reload={reload} logOut={logOut} onDone={() => setState('in')} />
@@ -105,7 +105,7 @@ function Login({ onIn }: { onIn: (me: Me) => void }) {
     <form className="fields" onSubmit={submit}>
       <label>Login code<input key={sent.challenge} className="code-input" autoFocus required inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} /></label>
       {error && <p className="warning" role="alert">{error}</p>}
-      <button className="button gold-button" type="submit" disabled={busy || code.length !== 6}>{busy ? 'Opening…' : 'Log in'}</button>
+      <button className="button" type="submit" disabled={busy || code.length !== 6}>{busy ? 'Opening…' : 'Log in'}</button>
       {again}
     </form>
     {sent.step !== 'code' && <p className="small">Is this your laptop? Open <b>ATLAS login help</b> in the ATLAS folder to get a code.</p>}
@@ -116,7 +116,7 @@ function Login({ onIn }: { onIn: (me: Me) => void }) {
       <label>Name<input autoFocus required maxLength={80} autoComplete="name" value={name} onChange={e => setName(e.target.value)} /></label>
       <label>Phone number<span className="phone"><i>+91</i><input required type="tel" inputMode="numeric" maxLength={16} autoComplete="tel-national" value={phone} onChange={e => setPhone(e.target.value)} /></span></label>
       {error && <p className="warning" role="alert">{error}</p>}
-      <button className="button gold-button" type="submit" disabled={busy}>{busy ? 'One moment…' : 'Get a code'}</button>
+      <button className="button" type="submit" disabled={busy}>{busy ? 'One moment…' : 'Get a code'}</button>
     </form>
     <p className="small">Your code comes to your Telegram. A new number starts a new profile.</p>
   </Room>
@@ -162,7 +162,7 @@ function BankForm({ holder, onAdded, onCancel }: { holder: string; onAdded: () =
   </form>
 }
 
-export const accountLabel = (account: BankAccount) => `${account.bank_name} ··${account.account_number.slice(-4)}`
+export const accountLabel = (account: BankAccount) => `${account.bank_name} (${account.account_number.slice(-4)})`
 
 /** Which bank account to pay from. Each has its own demo money and spending limit. */
 export function PayFrom({ accounts, value, onChange }: { accounts: BankAccount[]; value: string; onChange: (id: string) => void }) {
@@ -205,7 +205,7 @@ export function ProfilePage({ me, reload, logOut, limit, addresses }: Account & 
     run(async () => { await send('PUT', '/me', { full_name: name }); await reload(); setName(null) })
   }
   return <section className="account">
-    <div className="account-head slab">
+    <div className="account-head">
       <span className="seal" aria-hidden="true" {...leaning(16)}><i>{[...me.full_name][0].toUpperCase()}</i></span>
       <div>
         {name === null ? <h1>{me.full_name}</h1> : <form className="fields rename" onSubmit={rename}>
@@ -223,7 +223,7 @@ export function ProfilePage({ me, reload, logOut, limit, addresses }: Account & 
       onRemove={me.bank_accounts.length > 1 ? () => window.confirm(`Remove ${accountLabel(a)}? Its demo money and spending limit go with it.`) && run(async () => { await send('DELETE', `/bank-accounts/${a.account_id}`); await reload() }) : undefined} />)}</ul>
     {error && <p className="warning" role="alert">{error}</p>}
     {adding ? <BankForm holder={me.full_name} onAdded={async () => { await reload(); setAdding(false) }} onCancel={() => setAdding(false)} />
-      : <button className="button" type="button" onClick={() => setAdding(true)}>Add a bank account</button>}
+      : <button className="button quiet" type="button" onClick={() => setAdding(true)}>Add a bank account</button>}
     {addresses}
     <Messages />
   </section>

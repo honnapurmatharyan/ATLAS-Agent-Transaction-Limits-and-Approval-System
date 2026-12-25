@@ -4,7 +4,7 @@ import { type BankAccount, accountLabel, send } from './Account'
 import { Photo, iconFor, productHash, tidy } from './Browse'
 import type { Address } from './Address'
 import { Lines } from './Address'
-import { inr, leaning } from './depth'
+import { inr } from './depth'
 import { whereIs } from './Track'
 
 type Bought = { name: string; seller: string; quantity: number; price_paise: number; category: string; item_id: string | null; image_url: string | null }
@@ -53,7 +53,7 @@ export default function Orders({ accounts, show }: { accounts: BankAccount[]; /*
       const account = accounts.find(a => a.account_id === p.bank_account_id), from = account ? accountLabel(account) : p.account_ending ? `Account ending ${p.account_ending}` : 'A removed account'
       const is = open === p.purchase_id, more = p.items.length - 1, where = p.tracking && whereIs(p.tracking, now)
       return <li key={p.purchase_id} className={is ? 'order open' : 'order'}>
-        <div className="order-front slab" {...leaning(2)}>
+        <div className="order-front slab">
           <button type="button" aria-expanded={is} aria-controls={`bill-${p.purchase_id}`} onClick={() => setOpen(is ? null : p.purchase_id)}>
           <span className="pile" aria-hidden="true">{p.items.slice(0, 3).map((item, n) => <Photo key={n} url={item.image_url} icon={iconFor(item.category)} />)}</span>
           <span className="order-what"><b>{tidy(p.items[0]?.name ?? 'Order')}</b><small>{more > 0 && `and ${more} more, `}{day(p.paid_at)}</small></span>

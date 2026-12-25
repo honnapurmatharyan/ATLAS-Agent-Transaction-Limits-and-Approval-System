@@ -10,14 +10,13 @@ export type Wallet = { bank_account_id: string; balance_paise: number; reserved_
 export type Entry = { entry_id: string; entry_type: string; amount_paise: number; balance_delta_paise: number; reserved_delta_paise: number; created_at: string }
 type Props = { holder: string; accounts: BankAccount[]; payFrom: BankAccount; onPayFrom: (id: string) => void; wallet?: Wallet; /** Newest first. */ ledger: Entry[] }
 
-const ICONS = { in: 'M12 4v14M6 12.500l6 6 6-6', out: 'M12 20V6M6 11.500l6-6 6 6', hold: 'M7 11V8a5 5 0 0 1 10 0v3M5.500 11h13v9h-13z', back: 'M8 5L4 9l4 4M4.500 9H15a5 5 0 0 1 0 10H9' }
 const when = (value: string) => new Date(value).toLocaleString('en-IN', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })
 
-function describe(e: Entry): { text: string; sign: string; icon: keyof typeof ICONS } {
-  if (e.reserved_delta_paise > 0) return { text: 'Held for your spending limit', sign: '', icon: 'hold' }
-  if (e.reserved_delta_paise < 0 && e.balance_delta_paise === 0) return { text: 'Freed from your spending limit', sign: '', icon: 'back' }
-  if (e.balance_delta_paise < 0) return { text: 'Paid', sign: '−', icon: 'out' }
-  return { text: e.entry_type === 'SIMULATED_INITIAL_CREDIT' ? 'Demo money added' : 'Received', sign: '+', icon: 'in' }
+function describe(e: Entry): { text: string; sign: string; out?: boolean } {
+  if (e.reserved_delta_paise > 0) return { text: 'Held for your spending limit', sign: '' }
+  if (e.reserved_delta_paise < 0 && e.balance_delta_paise === 0) return { text: 'Freed from your spending limit', sign: '' }
+  if (e.balance_delta_paise < 0) return { text: 'Paid', sign: '−', out: true }
+  return { text: e.entry_type === 'SIMULATED_INITIAL_CREDIT' ? 'Demo money added' : 'Received', sign: '+' }
 }
 
 export default function Money({ holder, accounts, payFrom, onPayFrom, wallet, ledger }: Props) {
@@ -63,14 +62,13 @@ export default function Money({ holder, accounts, payFrom, onPayFrom, wallet, le
       </div>
     </div>
     <h2>Activity</h2>
-    <ol className="moves" onPointerLeave={() => setLooking(null)}>{history.map(({ entry, balance: after }, n) => {
-      const { text, sign, icon } = describe(entry), title = text + boughtWith(entry)
-      return <li key={entry.entry_id}><button className={`move ${icon}`} type="button" aria-pressed={looking === n} onPointerEnter={e => e.pointerType === 'mouse' && setLooking(n)} onFocus={() => setLooking(n)} onBlur={() => setLooking(null)} onClick={() => setLooking(n)}>
-        <span className="coin" aria-hidden="true"><svg viewBox="0 0 24 24"><path d={ICONS[icon]} /></svg></span>
+    {history.length > 0 && <ol className="moves slab" onPointerLeave={() => setLooking(null)}>{history.map(({ entry, balance: after }, n) => {
+      const { text, sign, out } = describe(entry), title = text + boughtWith(entry)
+      return <li key={entry.entry_id}><button className={out ? 'move out' : 'move'} type="button" aria-pressed={looking === n} onPointerEnter={e => e.pointerType === 'mouse' && setLooking(n)} onFocus={() => setLooking(n)} onBlur={() => setLooking(null)} onClick={() => setLooking(n)}>
         <span className="move-what"><b>{title}</b><small>{when(entry.created_at)}</small></span>
         <span className="move-amount"><b>{sign}{inr(entry.amount_paise)}</b><small>{inr(after)} in the account</small></span>
       </button></li>
-    })}</ol>
+    })}</ol>}
     {!history.length && <p className="note">Nothing has moved yet.</p>}
   </section>
 }

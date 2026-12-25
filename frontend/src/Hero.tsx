@@ -12,7 +12,7 @@ export default function Hero({ onAsk }: { onAsk: (text: string) => void }) {
     <h1 className="unseen">Shop with ATLAS</h1>
     <form onSubmit={submit}>
       <input aria-label="What are you looking for?" placeholder="What are you looking for?" value={text} maxLength={400} onChange={e => setText(e.target.value)} />
-      <button type="submit">Find</button>
+      <button className="button" type="submit">Find</button>
     </form>
   </section>
 }

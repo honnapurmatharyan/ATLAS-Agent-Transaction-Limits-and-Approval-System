@@ -38,7 +38,7 @@ export default function About({ limit, account }: { limit: Limit | null; account
     <header>
       <h1>About ATLAS</h1>
       <p>ATLAS searches Indian stores and helps you choose. It can only spend within a limit you set, and you approve every payment yourself.</p>
-      <a className="button gold-button" href="#/">Start shopping</a>
+      <a className="button" href="#/">Start shopping</a>
     </header>
 
     <section>

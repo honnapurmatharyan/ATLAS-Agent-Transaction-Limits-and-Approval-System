@@ -127,7 +127,7 @@ const ItemCard = memo(function ItemCard({ id, card, busy, locked, onAdd }: { id:
       <strong className={price ? undefined : 'no-price'}>{price ? rupees(price) : 'Price not known'}</strong>
       <small>{card.seller}</small>
       <div className="buy-row"><button className="button" type="button" disabled={locked} aria-label={`Add ${tidy(card.name)} to cart`} onClick={() => onAdd(id, card)}>{busy ? 'One moment…' : 'Add to cart'}</button>
-        <button className="link" type="button" disabled={locked} aria-label={`Buy ${tidy(card.name)} now`} onClick={() => onAdd(id, card, true)}>Buy now</button></div>
+        <button className="button quiet" type="button" disabled={locked} aria-label={`Buy ${tidy(card.name)} now`} onClick={() => onAdd(id, card, true)}>Buy now</button></div>
     </div>
   </li>
 })

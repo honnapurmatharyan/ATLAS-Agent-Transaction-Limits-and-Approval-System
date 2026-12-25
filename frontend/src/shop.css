@@ -9,9 +9,9 @@
 .toast b{display:block;margin-bottom:2px;color:var(--gold);font-size:13px;font-weight:600}.toast .icon-button{position:absolute;top:6px;right:6px;width:34px;height:34px;font-size:20px}
 @keyframes toast-in{from{opacity:0;transform:translateY(10px)}}
 
-.telegram{display:grid;gap:12px;justify-items:start;max-width:560px;margin-top:16px;padding:22px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.telegram{display:grid;gap:12px;justify-items:start;max-width:560px;margin-top:16px;padding:22px}
 .telegram strong{display:block;margin:12px 0;color:var(--gold);font-size:28px;font-weight:600;letter-spacing:.12em;user-select:all}
-.told{display:grid;gap:10px;max-width:560px;margin-top:16px}.told li{padding:12px 18px;background:var(--panel);border-radius:4px 14px 14px 14px}.told small{color:var(--ash);font-size:13px}
+.told{display:grid;gap:10px;max-width:560px;margin-top:16px}.told small{color:var(--ash);font-size:13px}
 
 .fields>label .code-input{text-align:center;font-size:24px;letter-spacing:.3em}
 .code-links{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 20px}

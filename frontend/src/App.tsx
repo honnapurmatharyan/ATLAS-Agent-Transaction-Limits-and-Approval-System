@@ -341,7 +341,7 @@ export default function App({ account }: { account: Account }) {
 
   return <>
     <Header name={account.me.full_name} place={address && shortAddress(address)} onPlace={() => setAddressing({})} money={customer ? inr(customer.balance_paise) : null} cartCount={cart?.count ?? 0} page={route.about ? 'about' : route.profile ? 'profile' : route.orders || route.track ? 'orders' : route.cart ? 'cart' : route.money ? 'money' : null}>
-      <Island api={API} active={route.category} home={atHome} label={route.about ? 'About ATLAS' : route.profile ? 'Profile' : route.orders ? 'Orders' : route.track ? 'Track order' : route.cart ? 'Cart' : route.money ? 'Demo money' : 'Shop'} />
+      <Island api={API} active={route.category} home={atHome} />
     </Header>
     <main className="page">
       {route.profile && <ProfilePage {...account} limit={<Limit accounts={banks} payFrom={payFrom} onPayFrom={choosePayFrom} active={active} available={available} busy={busy} error={chosen ? '' : error} onSet={requestLimit} onRemove={revokeMandate} />}

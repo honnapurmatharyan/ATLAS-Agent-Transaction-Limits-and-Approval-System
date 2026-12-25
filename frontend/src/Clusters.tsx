@@ -1,5 +1,5 @@
 // The home page's products: dense groups by category and price, with two rows that scroll sideways.
-import { type PointerEvent, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { type BrowseItem, CATEGORIES, hashFor, iconFor, largePhoto, loadSaved, Photo, productHash, shuffle, tidy } from './Browse'
 
 type Pick = BrowseItem & { from: string }
@@ -39,16 +39,6 @@ function Strip({ title, items }: { title: string; items: Pick[] }) {
 /** An opening in the page through which the backdrop shows one of its places (scene.ts). */
 const Vista = ({ view }: { view: 'cabin' | 'baubles' | 'home' }) => <div className="vista" data-view={view} />
 
-/** Leans the group under the mouse towards it. */
-function lean(event: PointerEvent) {
-  if (event.pointerType !== 'mouse') return
-  const card = (event.target as Element).closest<HTMLElement>('.cluster')
-  if (!card) return
-  const box = card.getBoundingClientRect()
-  card.style.setProperty('--ry', `${((event.clientX - box.left) / box.width - .5) * 2.4}deg`)
-  card.style.setProperty('--rx', `${(.5 - (event.clientY - box.top) / box.height) * 2.4}deg`)
-}
-
 export default function Clusters({ api }: { api: string }) {
   const [stock, setStock] = useState<Stock | null>(null)
   useEffect(() => {
@@ -61,10 +51,11 @@ export default function Clusters({ api }: { api: string }) {
   if (!stock) return <div className="clusters" aria-hidden="true">{Array.from({ length: 4 }, (_, i) => <div className="cluster waiting" key={i} />)}</div>
 
   const every = CATEGORIES.map(c => c.key)
-  const of = (key: string, title: string, wide?: boolean) => <Cluster title={title} items={stock[key] ?? []} all={key} wide={wide} />
-  return <div onPointerMove={lean}>
+  const gifts = mixed(stock, ['headphones', 'watch', 'backpack', 'speaker', 'mouse'], 4, 1000), taken = new Set(gifts.map(p => p.item_id)) // not shown again in its own group
+  const of = (key: string, title: string, wide?: boolean) => <Cluster title={title} items={(stock[key] ?? []).filter(p => !taken.has(p.item_id))} all={key} wide={wide} />
+  return <div>
     <div className="clusters">
-      <Cluster title="Gifts under ₹1,000" items={mixed(stock, ['headphones', 'watch', 'backpack', 'speaker', 'mouse'], 4, 1000)} />
+      <Cluster title="Gifts under ₹1,000" items={gifts} />
       {of('headphones', 'Headphones')}{of('phone', 'Phones')}{of('watch', 'Watches')}
     </div>
     <Strip title="Under ₹2,000" items={mixed(stock, ['speaker', 'power bank', 'shoes', 'watch', 'mouse', 'keyboard', 'backpack', 'headphones'], 24, 2000)} />

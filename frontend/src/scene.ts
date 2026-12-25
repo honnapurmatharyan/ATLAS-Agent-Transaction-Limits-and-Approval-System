@@ -18,19 +18,18 @@ void main(){
   vec3 cold = texture(base, u).rgb * (1. + flash), warm = texture(light, u).rgb * dot(texture(mask, u).rgb, flicker);
   color = vec4(1. - (1. - cold) * (1. - min(warm, 1.)), alpha);
 }`
-// Most flakes are small and sharp. A few are close to the lens, so large, soft and faint.
 const FLAKES = `#version 300 es
-uniform float time, scale; uniform vec2 drift; in vec4 r; out float soft, bright;
+uniform float time, scale; uniform vec2 drift; in vec4 r; out float bright;
 void main(){
-  float close = step(.955, r.z), near = mix(r.z, 1., close), fall = mix(.022, .06, near) * (.8 + r.w * .4) * (1. + close * .9);
+  float near = r.z, fall = mix(.022, .06, near) * (.8 + r.w * .4);
   float y = fract(r.y + time * fall), x = fract(r.x + time * .011 * (.4 + near) + sin(time * (.25 + r.w * .5) + r.y * 40.) * .008 + drift.x * near * .02);
   gl_Position = vec4(x * 2.1 - 1.05, 1.08 - y * 2.16, 0., 1.);
-  gl_PointSize = scale * mix(mix(1.6, 4.6, r.z * r.z), 14. + r.w * 22., close);
-  soft = close; bright = mix(mix(.25, .8, r.z), .085, close);
+  gl_PointSize = scale * mix(1.6, 4.6, r.z * r.z);
+  bright = mix(.25, .8, r.z);
 }`
 const FLAKE = `#version 300 es
-precision mediump float; in float soft, bright; out vec4 color;
-void main(){ float d = length(gl_PointCoord - .5) * 2.; color = vec4(1., .985, .96, bright * smoothstep(1., mix(.1, .72, soft), d)); }`
+precision mediump float; in float bright; out vec4 color;
+void main(){ float d = length(gl_PointCoord - .5) * 2.; color = vec4(1., .985, .96, bright * smoothstep(1., .1, d)); }`
 
 // Fireworks: sparks fly out fast, slow down in the air, sink and burn away. Each drags a tail of its earlier places.
 const SPARKS = 170, TAIL = 14

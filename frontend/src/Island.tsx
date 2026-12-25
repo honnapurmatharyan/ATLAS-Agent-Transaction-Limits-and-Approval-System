@@ -10,7 +10,7 @@ function untilNewYear(): string {
   return days > 31 ? '' : days === 1 ? `1 day to ${year + 1}` : `${days} days to ${year + 1}`
 }
 
-const HOME = 'M4 11l8-7 8 7v9h-5v-6H9v6H4z'
+const ALL = 'M4.500 4.500h6v6h-6zM13.500 4.500h6v6h-6zM4.500 13.500h6v6h-6zM13.500 13.500h6v6h-6z'
 const Glyph = ({ path }: { path: string }) => <svg viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>
 
 // These stores photograph products on plain white, which sits cleanly under the glass.
@@ -18,14 +18,14 @@ const CLEAN = ['Flipkart', 'Tata CLiQ', 'Reliance Digital']
 // Where the first of them has a styled or all-white photo, start further down the list.
 const START: Record<string, number> = { watch: 3, 'power bank': 12, backpack: 1 }
 
-export default function Island({ api, active, home, label }: { api: string; active: string | null; home: boolean; label: string }) {
+export default function Island({ api, active, home }: { api: string; active: string | null; home: boolean }) {
   const [open, setOpen] = useState(false)
   const [photos, setPhotos] = useState<Record<string, string>>({})
   const nav = useRef<HTMLElement>(null)
   const leaving = useRef(0)
   const hovered = useRef(false)
   const here = CATEGORIES.find(c => c.key === active)
-  const countdown = untilNewYear()
+  const countdown = home && untilNewYear()
 
   useEffect(() => {
     let gone = false
@@ -67,7 +67,7 @@ export default function Island({ api, active, home, label }: { api: string; acti
   }
   return <div className="island-place"><nav ref={nav} className={open ? 'island open' : 'island'} aria-label="Shop by category" onPointerEnter={e => hover(e, true)} onPointerLeave={e => hover(e, false)} onPointerMove={shine}>
     <button type="button" aria-expanded={open} aria-controls="island-menu" onClick={() => setOpen(hovered.current || !open)}>
-      <Glyph path={here?.icon ?? HOME} /><b>{here?.label ?? label}</b>{countdown && <span>{countdown}</span>}
+      <Glyph path={here?.icon ?? ALL} /><b>{here?.label ?? 'Categories'}</b>{countdown && <span>{countdown}</span>}
     </button>
     <div id="island-menu" className="island-menu" inert={!open} onClick={e => { if ((e.target as Element).closest('a')) setOpen(false) }}>
       <div className="dials">{CATEGORIES.map((c, n) => <a key={c.key} className="dial" href={hashFor(c.key)} style={{ '--n': n } as CSSProperties} aria-current={active === c.key ? 'page' : undefined}>

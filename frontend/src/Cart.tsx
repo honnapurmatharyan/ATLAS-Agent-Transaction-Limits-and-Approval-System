@@ -1,7 +1,7 @@
 // The cart: several products, paid for together. The backend keeps it and decides whether it can be paid.
 import { type ReactNode, useState } from 'react'
 import { Photo, iconFor, productHash, tidy } from './Browse'
-import { inr, leaning, useCount } from './depth'
+import { inr, useCount } from './depth'
 
 export type CartItem = { cart_item_id: string; category: string; item_id: string; name: string; seller: string; url: string | null; image_url: string | null; options: string; quantity: number; price_paise: number | null; price_typed: boolean }
 export type CartData = { items: CartItem[]; count: number; total_paise: number }
@@ -23,7 +23,7 @@ function Item({ item, busy, onQuantity }: { item: CartItem; busy: boolean; onQua
   const [leaving, setLeaving] = useState(false)
   const name = tidy(item.name), price = useCount((item.price_paise ?? 0) * item.quantity)
   function remove() { setLeaving(true); window.setTimeout(() => { onQuantity(item.cart_item_id, 0); setLeaving(false) }, 260) }
-  return <li className={leaving ? 'cart-item slab leaving' : 'cart-item slab'} {...leaning(1.6)}>
+  return <li className={leaving ? 'cart-item leaving' : 'cart-item'}>
     <a className="cart-photo" href={productHash(item.category, item.item_id)} tabIndex={-1} aria-hidden="true"><Photo url={item.image_url} icon={iconFor(item.category)} /></a>
     <div className="cart-what">
       <a href={productHash(item.category, item.item_id)}>{name}</a>
@@ -52,14 +52,14 @@ export default function Cart({ cart, payFrom, left, busy, error, onQuantity, onP
   return <section className="cart">
     <h1 className="page-title">Your cart</h1>
     <div className="cart-body">
-      <ul>{cart.items.map(item => <Item key={item.cart_item_id} item={item} busy={busy} onQuantity={onQuantity} />)}</ul>
+      <ul className="slab">{cart.items.map(item => <Item key={item.cart_item_id} item={item} busy={busy} onQuantity={onQuantity} />)}</ul>
       <aside className="slab">
         <p>{cart.count} item{cart.count === 1 ? '' : 's'}</p>
         <p className="total">{inr(shown)}</p>
         {left !== null && <div className={over ? 'tube over' : 'tube'} role="img" aria-label={`${inr(total)} of the ${inr(left)} left in your limit`}><span className="tube-gold" style={{ width: `${left ? Math.min(100, total / left * 100) : 100}%` }} /></div>}
         <p className={over ? 'warning' : 'note'}>{left === null ? 'You approve a spending limit first.' : over ? `${inr(over)} more than the ${inr(left)} left in your limit.` : `${inr(left - total)} of your limit is left after this.`}</p>
         {payFrom}
-        <button className="button gold-button" type="button" disabled={busy || gone} onClick={onPay}>{busy ? 'One moment…' : 'Continue to payment'}</button>
+        <button className="button" type="button" disabled={busy || gone} onClick={onPay}>{busy ? 'One moment…' : 'Continue to payment'}</button>
         {error && <p className="warning" role="alert">{error}</p>}
       </aside>
     </div>
