@@ -1,7 +1,9 @@
 // Logging in, the first bank account, and the profile page. Nothing of ATLAS is shown before login.
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 import App from './App'
-import Messages from './Messages'
+import Card from './Card'
+import { leaning } from './depth'
+import Messages, { type BotLink, OpenBot } from './Messages'
 import './shop.css'
 import Select from './Select'
 
@@ -10,7 +12,8 @@ export type Me = { full_name: string; phone: string; created_at: string; bank_ac
 export type Account = { me: Me; reload: () => Promise<void>; logOut: () => Promise<void> }
 
 const API = '/api'
-type LoginCode = { challenge: string; resend_in: number; sent_to: 'telegram' | 'screen'; message: string | null }
+type LoginStep = 'connect' | 'code' | 'failed' | 'ended'
+type LoginCode = BotLink & { challenge: string; resend_in: number; step: LoginStep }
 type Bank = { name: string; group: string; also: string }
 const NOT_RUNNING = 'ATLAS is not running. Start it, then try again.'
 
@@ -85,6 +88,15 @@ function Login({ onIn }: { onIn: (me: Me) => void }) {
     const timer = window.setTimeout(() => setWait(wait - 1), 1000)
     return () => window.clearTimeout(timer)
   }, [wait])
+  useEffect(() => { // until the number is shared with the bot
+    if (sent?.step !== 'connect') return
+    const { challenge } = sent
+    const timer = window.setInterval(() => {
+      send<{ step: LoginStep }>('POST', '/auth/code/status', { challenge })
+        .then(({ step }) => setSent(now => now?.challenge === challenge && now.step === 'connect' && step !== 'connect' ? { ...now, step } : now)).catch(() => undefined)
+    }, 2500)
+    return () => window.clearInterval(timer)
+  }, [sent])
   const askForCode = () => run(async () => {
     const next = await send<LoginCode>('POST', '/auth/code', { full_name: name, phone })
     setSent(next); setCode(''); setWait(next.resend_in)
@@ -94,16 +106,26 @@ function Login({ onIn }: { onIn: (me: Me) => void }) {
     if (!sent) askForCode()
     else run(async () => onIn(await send<Me>('POST', '/auth/login', { challenge: sent.challenge, code })))
   }
+  const again = <div className="code-links"><button className="link" type="button" disabled={busy || wait > 0} onClick={askForCode}>{wait > 0 ? `New code in ${wait} s` : 'Send a new code'}</button><button className="link" type="button" onClick={() => setSent(null)}>Change number</button></div>
+  if (sent?.step === 'connect') return <Room>
+    <h1>Connect Telegram</h1>
+    <OpenBot link={sent} />
+    <p className="small" role="status">Your code then comes to that chat. You do this once.</p>
+    {error && <p className="warning" role="alert">{error}</p>}
+    <button className="link" type="button" onClick={() => setSent(null)}>Change number</button>
+  </Room>
   if (sent) return <Room>
     <h1>Enter your code</h1>
-    {sent.message ? <p className="code-message" role="status">{sent.message}</p> : <p className="small" role="status">We sent a 6-digit code to your Telegram.</p>}
+    {sent.step === 'code' && <p className="small" role="status">We sent a 6-digit code to the Telegram account of +91 {phone}.</p>}
+    {sent.step === 'failed' && <p className="warning" role="alert">Telegram could not be reached, so no code was sent. Check the internet and send a new code.</p>}
+    {sent.step === 'ended' && <p className="warning" role="alert">That took too long. Send a new code.</p>}
     <form className="fields" onSubmit={submit}>
       <label>Login code<input key={sent.challenge} className="code-input" autoFocus required inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))} /></label>
       {error && <p className="warning" role="alert">{error}</p>}
       <button className="button gold-button" type="submit" disabled={busy || code.length !== 6}>{busy ? 'Opening…' : 'Log in'}</button>
-      <div className="code-links"><button className="link" type="button" disabled={busy || wait > 0} onClick={askForCode}>{wait > 0 ? `New code in ${wait} s` : 'Send a new code'}</button><button className="link" type="button" onClick={() => setSent(null)}>Change number</button></div>
+      {again}
     </form>
-    {sent.message && <p className="small">The code shows here until you connect Telegram on your profile page.</p>}
+    {sent.step === 'failed' && <p className="small">Is this your laptop? Open <b>ATLAS login help</b> in the ATLAS folder to get a code.</p>}
   </Room>
   return <Room>
     <h1>Log in</h1>
@@ -113,7 +135,7 @@ function Login({ onIn }: { onIn: (me: Me) => void }) {
       {error && <p className="warning" role="alert">{error}</p>}
       <button className="button gold-button" type="submit" disabled={busy}>{busy ? 'One moment…' : 'Get a code'}</button>
     </form>
-    <p className="small">A new number starts a new profile.</p>
+    <p className="small">Use the number of your Telegram account. A new number starts a new profile.</p>
   </Room>
 }
 
@@ -164,14 +186,15 @@ export function PayFrom({ accounts, value, onChange }: { accounts: BankAccount[]
   return <Select className="pay-from" label="Pay from" value={value} onChange={onChange} options={accounts.map(a => [a.account_id, `${accountLabel(a)}, ${a.account_type}`])} />
 }
 
+/** A card that turns over when pressed. Its back has the details, and the way to remove the account. */
 function BankCard({ account, holder, onRemove }: { account: BankAccount; holder: string; onRemove?: () => void }) {
-  return <li className="bank-card">
-    <div><b>{account.bank_name}</b><span>Demo {account.account_type}</span></div>
-    <strong>{account.account_number.replace(/(.{4})(?=.)/g, '$1 ')}</strong>
-    <div><span>{holder}</span><span>IFSC {account.ifsc}</span></div>
-    <span>Spending limit up to ₹{(account.limit_cap_paise / 100).toLocaleString('en-IN')}</span>
-    {onRemove && <button className="link" type="button" aria-label={`Remove ${account.bank_name} account ending ${account.account_number.slice(-4)}`} onClick={onRemove}>Remove</button>}
-  </li>
+  const [turned, setTurned] = useState(false)
+  return <li><Card account={account} holder={holder} label={`${accountLabel(account)}, turn over`} turned={turned} onPress={() => setTurned(true)} back={<>
+    <span className="stripe" aria-hidden="true" />
+    <dl><div><dt>IFSC</dt><dd>{account.ifsc}</dd></div><div><dt>Spending limit up to</dt><dd>₹{(account.limit_cap_paise / 100).toLocaleString('en-IN')}</dd></div></dl>
+    <div className="chat-row"><button className="link" type="button" onClick={() => setTurned(false)}>Turn back</button>
+      {onRemove && <button className="link" type="button" aria-label={`Remove ${account.bank_name} account ending ${account.account_number.slice(-4)}`} onClick={onRemove}>Remove</button>}</div>
+  </>} /></li>
 }
 
 const PRETEND = 'Demo accounts with made-up numbers, not linked to any bank. Never enter real bank details in ATLAS.'
@@ -179,7 +202,7 @@ const PRETEND = 'Demo accounts with made-up numbers, not linked to any bank. Nev
 function FirstBank({ me, reload, logOut, onDone }: Account & { onDone: () => void }) {
   const [adding, setAdding] = useState(me.bank_accounts.length === 0)
   return <>
-    <header className="top"><span className="wordmark">ATLAS</span><button className="link" type="button" onClick={logOut}>Log out</button></header>
+    <header className="bar"><span className="block block-left"><span className="wordmark">ATLAS</span></span><button className="link" type="button" onClick={logOut}>Log out</button></header>
     <main className="page account">
       <h1>{me.bank_accounts.length ? 'Your bank accounts' : 'Add a bank account'}</h1>
       <p className="note">{PRETEND}</p>
@@ -199,17 +222,18 @@ export function ProfilePage({ me, reload, logOut, limit }: Account & { limit?: R
     run(async () => { await send('PUT', '/me', { full_name: name }); await reload(); setName(null) })
   }
   return <section className="account">
-    <div className="account-head">
+    <div className="account-head slab">
+      <span className="seal" aria-hidden="true" {...leaning(16)}><i>{[...me.full_name][0].toUpperCase()}</i></span>
       <div>
         {name === null ? <h1>{me.full_name}</h1> : <form className="fields rename" onSubmit={rename}>
           <label>Name<input autoFocus required maxLength={80} value={name} onChange={e => setName(e.target.value)} /></label>
           <button className="button" type="submit" disabled={busy}>Save</button><button className="link" type="button" onClick={() => setName(null)}>Cancel</button>
         </form>}
-        <p className="note">+91 {me.phone.slice(0, 5)} {me.phone.slice(5)}</p>
+        <p className="note">+91 {me.phone.slice(0, 5)} {me.phone.slice(5)}, with ATLAS since {new Date(me.created_at).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</p>
       </div>
       <div className="chat-row">{name === null && <button className="link" type="button" onClick={() => setName(me.full_name)}>Change name</button>}<button className="link" type="button" onClick={logOut}>Log out</button></div>
     </div>
-    {limit && <><h2>Paying</h2>{limit}</>}
+    {limit && <><h2>Spending limit</h2>{limit}</>}
     <h2>Bank accounts</h2>
     <p className="note">{PRETEND}</p>
     <ul className="bank-cards">{me.bank_accounts.map(a => <BankCard key={a.account_id} account={a} holder={me.full_name}
