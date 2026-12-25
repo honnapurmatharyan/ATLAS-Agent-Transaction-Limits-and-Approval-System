@@ -7,20 +7,21 @@ type Told = { message_id: string; body: string; channel: 'queued' | 'screen' | '
 const BILL = 'ATLAS DEMO BILL' // the first line of a bill, as in backend/atlas/messages.py
 export type Notice = { text: string; link?: { href: string; label: string } }
 
-/** New messages, and short notices such as "Added to your cart", at the top of the screen for a few seconds.
+/** Messages that could not go to Telegram, and short notices such as "Added to your cart", at the top of the screen for a few seconds.
  *  `check` changes whenever something happened that may have caused a message. */
 export function Toasts({ check, notice }: { check: number; notice: Notice | null }) {
   const [shown, setShown] = useState<(Notice & { id: string; from?: string })[]>([])
   const seen = useRef<Set<string> | null>(null)
   const show = useCallback((toast: Notice & { id: string; from?: string }) => {
-    setShown(list => [...list.filter(t => t.from).slice(-2), toast]) // a new notice replaces the last one
+    setShown(list => [...list.filter(t => Boolean(t.from) !== Boolean(toast.from)), toast]) // one message and one notice at most
     window.setTimeout(() => setShown(list => list.filter(t => t.id !== toast.id)), toast.from ? 9000 : 4000)
   }, [])
   useEffect(() => {
     send<Told[]>('GET', '/messages').then(list => {
       const known = seen.current
       seen.current = new Set(list.map(m => m.message_id))
-      if (known) list.filter(m => !known.has(m.message_id) && !m.body.startsWith(BILL)).reverse().forEach(m => show({ id: m.message_id, text: m.body, from: m.channel === 'screen' ? 'Message' : 'Sent to your Telegram' }))
+      const latest = known && list.find(m => m.channel === 'screen' && !known.has(m.message_id) && !m.body.startsWith(BILL))
+      if (latest) show({ id: latest.message_id, text: latest.body, from: 'Message' })
     }).catch(() => undefined)
   }, [check, show])
   useEffect(() => { if (notice) show({ ...notice, id: `${Date.now()}` }) }, [notice, show])
