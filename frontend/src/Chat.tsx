@@ -32,10 +32,12 @@ function describe(reading: Reading, total: number, noun: [string, string] = ['ma
   return `${total} ${noun[total === 1 ? 0 : 1]}${words ? ` for ${words}` : ''}${limit}.`
 }
 
-export default function Chat({ api, walletRupees, canQuickBuy, onChooseWeb, onQuickBuy }: {
+export default function Chat({ api, walletRupees, canQuickBuy, asked, onChooseWeb, onQuickBuy }: {
   api: string
   walletRupees: number
   canQuickBuy: (item: SearchCandidate) => boolean
+  /** A request typed on the home page. A new object is a new request. */
+  asked: { text: string } | null
   onChooseWeb: (item: SearchCandidate, need: Need) => void
   onQuickBuy: (item: SearchCandidate, need: Need) => void
 }) {
@@ -57,6 +59,13 @@ export default function Chat({ api, walletRupees, canQuickBuy, onChooseWeb, onQu
     const newest = mine?.[mine.length - 1]
     if (log.current && newest) log.current.scrollTo({ top: newest.offsetTop - 16 })
   }, [messages.length, busy, open])
+
+  const answered = useRef(asked)
+  useEffect(() => {
+    if (!asked || answered.current === asked) return
+    answered.current = asked
+    setOpen(true); ask(asked.text)
+  })
 
   const add = (message: Omit<Message, 'id'>) => setMessages(list => [...list, { ...message, id: nextId.current++ }])
   const change = (id: number, patch: Partial<Message>) => setMessages(list => list.map(m => m.id === id ? { ...m, ...patch } : m))

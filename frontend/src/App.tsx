@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 're
 import { type AddToCart, CategoryBar, CategoryGrid, CategoryPage, ProductPage, tidy, useRoute } from './Browse'
 import AtlasPay, { type AtlasPayView, type MandateDraft } from './AtlasPay'
 import Chat from './Chat'
+import Hero from './Hero'
 
 type Product = { product_id: string; name: string; category: string; seller: string; price_paise: number; source_candidate_id?: string | null; source_url?: string | null; allowlisted_site?: string | null; selected_options?: string | null; simulation_only?: boolean }
 type Proposal = { proposal_id: string; mandate_id: string; product: Product; policy_status: string; reason_codes: string[] }
@@ -46,6 +47,7 @@ export default function App() {
   const [checked, setChecked] = useState(false)
   const [proposal, setProposal] = useState<Proposal | null>(null)
   const [result, setResult] = useState<Result | null>(null)
+  const [asked, setAsked] = useState<{ text: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [limitError, setLimitError] = useState('')
@@ -286,12 +288,14 @@ export default function App() {
     <main className="page">
       {route.product && <ProductPage key={route.product} api={API} category={route.category!} id={route.product} back={route.listing} onAdd={addToCart} />}
       {route.listing ? <div hidden={Boolean(route.product)}><CategoryPage key={route.listing} api={API} category={route.listing} onAdd={addToCart} /></div> : <div hidden={Boolean(route.product)}>
-        <section className="limit">
+        <Hero api={API} onAsk={text => setAsked({ text })} />
+        <section className="limit" aria-label="Spending limit">
           {active ? <>
-            <h1><span className="gold">{inr(active.reserve_remaining_paise)}</span> left to spend</h1>
-            <p>Up to {inr(active.max_per_transaction_paise)} per item, until {new Date(active.expires_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })}. <button className="link" type="button" onClick={() => setPayView({ kind: 'wallet' })}>Change</button></p>
+            <p><b>{inr(active.reserve_remaining_paise)}</b> left to spend</p>
+            <p>Up to {inr(active.max_per_transaction_paise)} per item, until {new Date(active.expires_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })}</p>
+            <button className="link" type="button" onClick={() => setPayView({ kind: 'wallet' })}>Change</button>
           </> : <form onSubmit={requestLimit}>
-            <h1>ATLAS can spend <span className="amount">₹<input aria-label="Most ATLAS can spend in total, in rupees" inputMode="numeric" value={grouped(total)} size={Math.max(2, grouped(total).length)} onChange={e => setTotal(e.target.value.replace(/\D/g, '').slice(0, 5))} /></span> in total, and <span className="amount">₹<input aria-label="Most ATLAS can spend on one item, in rupees" inputMode="numeric" value={grouped(perItem)} size={Math.max(2, grouped(perItem).length)} onChange={e => setPerItem(e.target.value.replace(/\D/g, '').slice(0, 5))} /></span> per item.</h1>
+            <p>ATLAS can spend <span className="amount">₹<input aria-label="Most ATLAS can spend in total, in rupees" inputMode="numeric" value={grouped(total)} size={Math.max(2, grouped(total).length)} onChange={e => setTotal(e.target.value.replace(/\D/g, '').slice(0, 5))} /></span> in total, and <span className="amount">₹<input aria-label="Most ATLAS can spend on one item, in rupees" inputMode="numeric" value={grouped(perItem)} size={Math.max(2, grouped(perItem).length)} onChange={e => setPerItem(e.target.value.replace(/\D/g, '').slice(0, 5))} /></span> per item.</p>
             <button className="button" type="submit" disabled={busy}>Set limit</button>
             {limitError && <p className="warning" role="alert">{limitError}</p>}
           </form>}
@@ -321,7 +325,7 @@ export default function App() {
         <footer>Student project. Demo money only: nothing is ordered or paid for real.</footer>
       </div>}
     </main>
-    <Chat api={API} walletRupees={WALLET_RUPEES} canQuickBuy={canQuickBuy}
+    <Chat api={API} walletRupees={WALLET_RUPEES} canQuickBuy={canQuickBuy} asked={asked}
       onChooseWeb={(item, forNeed) => { select(item, forNeed); openCheckout() }}
       onQuickBuy={(item, forNeed) => buy({ item, need: forNeed })} />
     {payView && <AtlasPay key={payView.kind === 'pay' ? payView.request.proposal_id : payView.kind} view={payView} raise={raiseLimit()} wallet={customer} ledger={ledger} mandate={active} hasProfile={hasProfile} onDeleteProfile={deleteProfile} onClose={closePay} onApproveMandate={approveLimit} onPay={review} onRevoke={revokeMandate} />}

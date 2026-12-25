@@ -67,6 +67,9 @@ export function tidy(title: string) {
 
 export const iconFor = (category: string) => (CATEGORIES.find(c => c.key === category) ?? CATEGORIES[0]).icon
 
+/** The same store photo in a larger size, where the store's address format allows it. */
+export const largePhoto = (url: string) => url.replace(/(flixcart\.com\/image)\/\d+\/\d+\//, '$1/1000/1000/').replace('/437Wx649H/', '/1348Wx2000H/').replace('_437Wx649H_', '_1348Wx2000H_')
+
 /** A store photo, or the category's icon when there is none or it does not load. */
 export function Photo({ url, icon, lazy }: { url?: string | null; icon: string; lazy?: boolean }) {
   const [failed, setFailed] = useState(false)
@@ -176,7 +179,7 @@ export function ProductPage({ api, category, id, back, onAdd }: { api: string; c
     {error && <p className="warning" role="alert">{error}</p>}
     {data && !item && <p>This product is no longer in the list.</p>}
     {item && <div className="checkout">
-      <Photo url={item.image_url} icon={iconFor(category)} />
+      <Photo url={item.image_url && largePhoto(item.image_url)} icon={iconFor(category)} />
       <form className="checkout-body confirm" onSubmit={add}>
         <div><h1>{tidy(item.name)}</h1><p className="note">{item.seller}</p></div>
         {known ? <div><p className="total">{rupees(known)}</p>{data?.fetched_at && <p className="note">Price seen {new Date(data.fetched_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })}</p>}</div>
