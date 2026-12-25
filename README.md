@@ -50,6 +50,14 @@ The home page has 12 categories (phones, laptops, headphones, watches, shoes, ba
 
 With the ATLAS Cart Capture extension installed, clicking **Add to cart** on a trusted India store (or another shop you turn on in the extension popup) opens a small ATLAS panel instead of the store's cart. It shows the product, the price read from the page and the options you picked; after you confirm, the item appears in ATLAS for review and the normal checkout takes over. Only the ATLAS extension can add captured items, and look-alike or unsafe sites are refused, using the same seller checks as search. No real order is placed.
 
+## Log in
+
+Log in with a name and phone number. A new number starts a new profile with its own bank accounts, demo wallet, spending limit and payments; the first person to log in keeps the wallet and history from before logins existed. The first page after that is adding a bank account, and more can be added from the profile page (the initial at the top right).
+
+- **The bank accounts are pretend.** You choose an invented bank and ATLAS makes up the number. There is nowhere to type a real one. Payments use the demo wallet, not these accounts.
+- **There is no password or code by phone.** Login keeps users' data apart, but anyone who knows a name and number can open that profile on this computer.
+- Profiles, bank accounts, and shopping and payments are kept in three separate databases in `backend/data`: `atlas_profile.sqlite3`, `atlas_bank.sqlite3` and `atlas.sqlite3`.
+
 ## Current local security flow
 
 1. Set a spending limit on the home page (up to ₹20,000, matching the fake wallet, for 30 days). ATLAS Pay shows the amounts and the stores it covers before you approve it. In the code and API this is called a mandate. ATLAS reserves fake funds from the demo wallet.
@@ -62,7 +70,7 @@ The simulated rail is a teaching/test model inspired by reserve-based payment fl
 
 Seller trust labels judge host names only; it cannot prove that a product is genuine, that a page has not been compromised, or that a purchase will be fulfilled. ATLAS does not automatically fetch product pages because no official product API or site authorization is configured; users open and verify the live page themselves. Any retailer login happens directly on that retailer's page; ATLAS never receives or saves retailer passwords. The browser may keep the retailer's own session for later visits. The trusted list and look-alike rules are in `backend/atlas/seller_trust.py`.
 
-The interface no longer asks for a profile. One saved by an earlier version can be deleted from the wallet popup. The profile store holds only name, email, and phone in `backend/data/atlas_profile.sqlite3`, separately from the payment, mandate, cart, and audit database. Windows DPAPI binds encryption to the current Windows user. This reduces exposure from offline database inspection or another Windows account, but does not defend against malware running as the same user. The app is currently single-user and local-only; do not expose its API to a network. Profile details are not automatically sent to stores or inserted into retailer forms. Retailer account creation and sign-in remain user-driven on the official retailer site; ATLAS does not store passwords, OTPs, Google tokens, cookies, or payment credentials.
+Names and phone numbers are encrypted with Windows DPAPI for the current Windows user. This reduces exposure from offline database inspection or another Windows account, but does not defend against malware running as the same user. The app is local-only; do not expose its API to a network. Profile details are not automatically sent to stores or inserted into retailer forms. Retailer account creation and sign-in remain user-driven on the official retailer site; ATLAS does not store passwords, OTPs, Google tokens, cookies, or payment credentials.
 
 ## Planned slices
 

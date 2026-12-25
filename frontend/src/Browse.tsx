@@ -27,12 +27,12 @@ export const productHash = (category: string, id: string) => `#/p/${category.rep
 
 /** category: the open category. product: the open product. listing: the page kept underneath a product,
  *  so going back returns to the same products at the same place. */
-export type Route = { category: string | null; product: string | null; listing: string | null; scroll: number }
+export type Route = { category: string | null; product: string | null; profile: boolean; listing: string | null; scroll: number }
 
 function readRoute(): Omit<Route, 'listing' | 'scroll'> {
   const [, kind, slug, id] = window.location.hash.match(/^#\/(c|p)\/([a-z-]+)(?:\/([0-9a-f]+))?$/) ?? []
   const category = CATEGORIES.find(c => c.key === slug?.replace('-', ' '))?.key ?? null
-  return { category, product: category && kind === 'p' && id ? id : null }
+  return { category, product: category && kind === 'p' && id ? id : null, profile: window.location.hash === '#/profile' }
 }
 
 /** The page in the address bar (#/c/laptop, #/p/laptop/<id>), so the browser's Back button works. */
@@ -77,7 +77,7 @@ export function Photo({ url, icon, lazy }: { url?: string | null; icon: string; 
   return <span className="photo"><img src={url} alt="" loading={lazy ? 'lazy' : 'eager'} referrerPolicy="no-referrer" onError={() => setFailed(true)} /></span>
 }
 
-export function CategoryBar({ active }: { active: string | null }) {
+export function CategoryBar({ active, home }: { active: string | null; home: boolean }) {
   const bar = useRef<HTMLElement>(null)
   useEffect(() => {
     // On a phone the bar scrolls sideways: keep the open category in view.
@@ -85,7 +85,7 @@ export function CategoryBar({ active }: { active: string | null }) {
     if (bar.current && link) bar.current.scrollLeft = link.offsetLeft - (bar.current.clientWidth - link.offsetWidth) / 2
   }, [active])
   return <nav ref={bar} className="cat-bar" aria-label="Shop by category">
-    <a href="#/" aria-current={active === null ? 'page' : undefined}>Home</a>
+    <a href="#/" aria-current={home ? 'page' : undefined}>Home</a>
     {CATEGORIES.map(c => <a key={c.key} href={hashFor(c.key)} aria-current={active === c.key ? 'page' : undefined}>{c.label}</a>)}
   </nav>
 }

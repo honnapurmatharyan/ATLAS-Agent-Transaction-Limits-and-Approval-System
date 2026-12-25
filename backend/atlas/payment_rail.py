@@ -1,30 +1,63 @@
 """Local fake-money rail. It models reserve, debit, merchant credit, and release only."""
 
+from datetime import UTC, datetime
 from uuid import uuid4
 
-CUSTOMER_ACCOUNT_ID = "demo-customer"
+FIRST_WALLET_ID = "demo-customer"  # seeded by database.py; the first user to sign in owns it
+WALLET_PAISE = 2_000_000
+
+
+def open_wallet(user_id: str) -> None:
+    """Make sure this user has a wallet. Safe to call on every sign-in.
+
+    The first user takes over the wallet, limits and payments from before logins existed.
+    Everyone after that starts with a new demo wallet.
+    """
+    from .database import database
+
+    with database() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("SELECT 1 FROM wallet_accounts WHERE user_id=?", (user_id,)).fetchone() is None:
+            taken_over = conn.execute("UPDATE wallet_accounts SET user_id=? WHERE account_id=? AND user_id IS NULL",
+                                      (user_id, FIRST_WALLET_ID)).rowcount
+            if taken_over:
+                conn.execute("UPDATE mandates SET user_id=? WHERE user_id IS NULL", (user_id,))
+            else:
+                account_id, now = f"customer:{user_id}", datetime.now(UTC).isoformat()
+                conn.execute(
+                    "INSERT INTO wallet_accounts(account_id,owner_name,account_type,balance_paise,reserved_paise,created_at,user_id) VALUES (?,'ATLAS Demo Customer','customer',?,0,?,?)",
+                    (account_id, WALLET_PAISE, now, user_id))
+                SimulatedUPIRail._ledger(conn, "sim-genesis", account_id, "SIMULATED_INITIAL_CREDIT", WALLET_PAISE, WALLET_PAISE, 0, now)
+        conn.commit()
+
+
+def _customer(conn, mandate_id: str):
+    """The wallet of the user who owns this mandate. Money can only ever move in that wallet."""
+    account = conn.execute(
+        "SELECT w.* FROM wallet_accounts w JOIN mandates m ON m.user_id=w.user_id WHERE m.mandate_id=?", (mandate_id,)).fetchone()
+    if account is None:
+        raise RuntimeError("Simulated customer wallet is not initialized")
+    return account
 
 
 class SimulatedUPIRail:
     """A provider-shaped adapter for ATLAS's local UPI-like sandbox."""
 
     def reserve(self, conn, mandate_id: str, amount_paise: int, timestamp: str) -> None:
-        account = conn.execute("SELECT * FROM wallet_accounts WHERE account_id=?", (CUSTOMER_ACCOUNT_ID,)).fetchone()
-        if account is None:
-            raise RuntimeError("Simulated customer wallet is not initialized")
+        account = _customer(conn, mandate_id)
         available = account["balance_paise"] - account["reserved_paise"]
         if amount_paise > available:
             raise ValueError("INSUFFICIENT_SIMULATED_BALANCE")
-        conn.execute("UPDATE wallet_accounts SET reserved_paise=reserved_paise+? WHERE account_id=?", (amount_paise, CUSTOMER_ACCOUNT_ID))
-        self._ledger(conn, f"mandate:{mandate_id}", CUSTOMER_ACCOUNT_ID, "MANDATE_RESERVE", amount_paise, 0, amount_paise, timestamp)
+        conn.execute("UPDATE wallet_accounts SET reserved_paise=reserved_paise+? WHERE account_id=?", (amount_paise, account["account_id"]))
+        self._ledger(conn, f"mandate:{mandate_id}", account["account_id"], "MANDATE_RESERVE", amount_paise, 0, amount_paise, timestamp)
 
     def debit_to_merchant(self, conn, mandate_id: str, transaction_id: str, seller: str, amount_paise: int, timestamp: str) -> None:
-        customer = conn.execute("SELECT * FROM wallet_accounts WHERE account_id=?", (CUSTOMER_ACCOUNT_ID,)).fetchone()
-        if customer is None or customer["reserved_paise"] < amount_paise or customer["balance_paise"] < amount_paise:
+        customer = _customer(conn, mandate_id)
+        if customer["reserved_paise"] < amount_paise or customer["balance_paise"] < amount_paise:
             raise ValueError("INSUFFICIENT_SIMULATED_RESERVE")
         updated = conn.execute(
             "UPDATE wallet_accounts SET balance_paise=balance_paise-?,reserved_paise=reserved_paise-? WHERE account_id=? AND balance_paise>=? AND reserved_paise>=?",
-            (amount_paise, amount_paise, CUSTOMER_ACCOUNT_ID, amount_paise, amount_paise),
+            (amount_paise, amount_paise, customer["account_id"], amount_paise, amount_paise),
         )
         if updated.rowcount != 1:
             raise ValueError("INSUFFICIENT_SIMULATED_RESERVE")
@@ -34,26 +67,27 @@ class SimulatedUPIRail:
             (merchant_id, seller, timestamp),
         )
         conn.execute("UPDATE wallet_accounts SET balance_paise=balance_paise+? WHERE account_id=?", (amount_paise, merchant_id))
-        self._ledger(conn, transaction_id, CUSTOMER_ACCOUNT_ID, "SIMULATED_UPI_DEBIT", amount_paise, -amount_paise, -amount_paise, timestamp)
+        self._ledger(conn, transaction_id, customer["account_id"], "SIMULATED_UPI_DEBIT", amount_paise, -amount_paise, -amount_paise, timestamp)
         self._ledger(conn, transaction_id, merchant_id, "SIMULATED_MERCHANT_CREDIT", amount_paise, amount_paise, 0, timestamp)
 
     def release_reserve(self, conn, mandate_id: str, amount_paise: int, timestamp: str, reason: str) -> None:
         if amount_paise <= 0:
             return
+        account_id = _customer(conn, mandate_id)["account_id"]
         updated = conn.execute(
             "UPDATE wallet_accounts SET reserved_paise=reserved_paise-? WHERE account_id=? AND reserved_paise>=?",
-            (amount_paise, CUSTOMER_ACCOUNT_ID, amount_paise),
+            (amount_paise, account_id, amount_paise),
         )
         if updated.rowcount != 1:
             raise RuntimeError("Simulated wallet reserve did not reconcile with mandate")
-        self._ledger(conn, f"mandate:{mandate_id}", CUSTOMER_ACCOUNT_ID, f"MANDATE_RESERVE_RELEASE:{reason}", amount_paise, 0, -amount_paise, timestamp)
+        self._ledger(conn, f"mandate:{mandate_id}", account_id, f"MANDATE_RESERVE_RELEASE:{reason}", amount_paise, 0, -amount_paise, timestamp)
 
     @staticmethod
-    def wallet_snapshot() -> list[dict]:
+    def wallet_snapshot(user_id: str) -> list[dict]:
         from .database import database
 
         with database() as conn:
-            rows = conn.execute("SELECT * FROM wallet_accounts ORDER BY account_type,owner_name").fetchall()
+            rows = conn.execute("SELECT * FROM wallet_accounts WHERE user_id=?", (user_id,)).fetchall()
         return [{
             "account_id": row["account_id"],
             "owner_name": row["owner_name"],
@@ -64,14 +98,14 @@ class SimulatedUPIRail:
         } for row in rows]
 
     @staticmethod
-    def ledger_entries(limit: int = 200) -> list[dict]:
+    def ledger_entries(user_id: str, limit: int = 200) -> list[dict]:
         from .database import database
 
         with database() as conn:
             rows = conn.execute(
                 """SELECT l.*,w.owner_name FROM ledger_entries l JOIN wallet_accounts w USING(account_id)
-                ORDER BY l.created_at DESC LIMIT ?""",
-                (limit,),
+                WHERE w.user_id=? ORDER BY l.created_at DESC LIMIT ?""",
+                (user_id, limit),
             ).fetchall()
         return [{
             "entry_id": row["entry_id"],

@@ -12,11 +12,12 @@ Create simulated mandate and reserve fake wallet funds
   -> on mandate revocation or expiry, release unused fake reserve
 ```
 
-The agent/catalog layer cannot write directly to the simulated payment ledger. The review endpoint is the only path that creates a simulated debit. Rejected and blocked proposals do not create payment rows. Creating a mandate reserves funds from the seeded fake customer wallet; it does not contact UPI or any bank.
+The agent/catalog layer cannot write directly to the simulated payment ledger. The review endpoint is the only path that creates a simulated debit. Rejected and blocked proposals do not create payment rows. Creating a mandate reserves funds from that user's fake wallet; it does not contact UPI or any bank.
 
 ## Local records
 
-- `wallet_accounts`: seeded fake customer balance and demo merchant balances, with total and reserved balances.
+- `atlas_profile.sqlite3`: encrypted names and phone numbers, and login sessions. `atlas_bank.sqlite3`: pretend bank accounts with made-up numbers. The tables below are in `atlas.sqlite3`, where each mandate and customer wallet belongs to one user id.
+- `wallet_accounts`: one fake customer balance per user and demo merchant balances, with total and reserved balances.
 - `mandates`: total limit, per-transaction limit, amount spent, remaining reserve, released reserve, seller allowlist, lifecycle status, creation/expiry/revocation timestamps.
 - `proposals`: mandate reference, user request, structured intent snapshot (category, required features, maximum price), selected product, policy result, and reasons.
 - `payments`: one simulated payment per proposal, protected by a unique proposal constraint.
@@ -27,7 +28,7 @@ Money is represented as integer paise. SQLite foreign keys and a unique constrai
 
 ## Current boundaries
 
-- This is a local, single-user research prototype; it has no login or multi-user authorization.
+- This is a local research prototype. Users log in with a name and phone number, which keeps their profiles, bank accounts, limits and payments apart but does not prove who they are: there is no password or OTP.
 - Payments use a local UPI-like simulation and fake funds seeded in the database. It does not reproduce NPCI infrastructure or process a UPI transaction. No UPI credentials, PINs, provider tokens, or real funds are handled.
 - Product selection uses either the deterministic demo catalog or a short-lived live search result from the open web (Tavily, backend only), with each seller labeled trusted, unknown, or blocked. An optional, user-consented reference image can be analysed by Gemini; its output is only a suggestion the user must apply or edit, and the image is not stored.
 - Intent checks compare the user-chosen category and features with the listing. Categories come from one shared vocabulary (`backend/atlas/categories.py`: backpack, headphones, shoes, watch, phone, laptop, tablet, mouse, keyboard, monitor, speaker, power bank, other) used by ranking, proposal-time inference, the policy gate, and the vision schema. Inference is title-first; accessory titles (for example a laptop backpack or a phone case) never satisfy a device category, and ambiguous titles fail closed to `other`. Feature matching is keyword-based, not semantic.

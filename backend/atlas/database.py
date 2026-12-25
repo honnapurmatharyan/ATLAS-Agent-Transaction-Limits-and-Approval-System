@@ -244,7 +244,14 @@ def initialize_database() -> None:
         ):
             if column not in candidate_columns:
                 conn.execute(f"ALTER TABLE search_candidates ADD COLUMN {column} {ddl}")
-        conn.execute("PRAGMA user_version = 7")
+        # Each wallet and spending limit belongs to one user. Rows from before logins existed have no user
+        # until the first person signs in and takes them over (payment_rail.open_wallet).
+        for table in ("mandates", "wallet_accounts"):
+            if "user_id" not in {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN user_id TEXT")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_user ON wallet_accounts(user_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_mandates_user ON mandates(user_id, created_at)")
+        conn.execute("PRAGMA user_version = 8")
         seed_time = datetime.now(UTC).isoformat()
         inserted = conn.execute(
             "INSERT OR IGNORE INTO wallet_accounts(account_id,owner_name,account_type,balance_paise,reserved_paise,created_at) VALUES ('demo-customer','ATLAS Demo Customer','customer',2000000,0,?)",

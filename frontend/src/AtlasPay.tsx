@@ -27,8 +27,6 @@ type Props = {
   onRevoke: () => Promise<void>
   /** Given when a larger limit would allow the blocked purchase. */
   raise?: { label: string; open: () => void }
-  hasProfile: boolean
-  onDeleteProfile: () => void
 }
 
 const inr = (paise: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 }).format(paise / 100)
@@ -56,7 +54,7 @@ function entryLabel(entry: PayLedgerEntry) {
   return { text: entry.entry_type === 'SIMULATED_INITIAL_CREDIT' ? 'Demo money added' : 'Received', amount: `+${inr(entry.amount_paise)}`, tone: 'in' }
 }
 
-export default function AtlasPay({ view, wallet, ledger, mandate, onClose, onApproveMandate, onPay, onRevoke, hasProfile, onDeleteProfile, raise }: Props) {
+export default function AtlasPay({ view, wallet, ledger, mandate, onClose, onApproveMandate, onPay, onRevoke, raise }: Props) {
   const [stage, setStage] = useState<'review' | 'working' | 'done'>('review')
   const [doneMandate, setDoneMandate] = useState<PayMandate | null>(null)
   const [payResult, setPayResult] = useState<PayResult | null>(null)
@@ -112,7 +110,6 @@ export default function AtlasPay({ view, wallet, ledger, mandate, onClose, onApp
             const label = entryLabel(entry)
             return <div key={entry.entry_id}><span><b>{label.text}</b><small>{date(entry.created_at)}</small></span><strong className={`ap-${label.tone}`}>{label.amount}</strong></div>
           })}{ledger.length === 0 && <p className="ap-muted">Nothing yet.</p>}</div>
-          {hasProfile && <p className="ap-profile">Your name, email and phone are saved on this computer. <button className="link" type="button" onClick={onDeleteProfile}>Delete them</button></p>}
         </>}
 
         {view.kind === 'mandate' && stage !== 'done' && <>

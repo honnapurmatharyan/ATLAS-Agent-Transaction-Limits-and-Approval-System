@@ -6,9 +6,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
-
 from atlas import browse, database, web_search
+from signed_in import signed_in_client
 
 FLIPKART = "https://www.flipkart.com/"
 PHOTO = "https://rukminim2.flixcart.com/image/300/300/xif0q/mouse/a.jpeg?q=70"
@@ -39,8 +38,7 @@ class BrowseTests(unittest.TestCase):
         self.db_patch.start()
         database.initialize_database()
         browse._retry_at.clear()
-        from atlas.main import app
-        self.client = TestClient(app)
+        self.client = signed_in_client(self)
 
     def tearDown(self):
         self.db_patch.stop()

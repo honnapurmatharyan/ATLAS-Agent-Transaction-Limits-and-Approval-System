@@ -3,20 +3,24 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
-from .database import database, initialize_database, json_dump, json_load
+from .bank_store import add_account, initialize_bank_store, list_accounts, remove_account
+from .database import append_audit_event, database, initialize_database, json_dump, json_load, verify_audit_chain
 from .schemas import ImageAnalysis, LedgerEntry, Mandate, MandateCreate, ProductInspection, ProductSearchRequest, PurchaseRequest, PurchaseResult, ReviewAction, ReviewProposal, WalletSnapshot
 from .ranking import rank_candidates
-from .service import service
+from .payment_rail import open_wallet
+from .service import AtlasService
 from .web_search import search_products
 from .vision import VisionConfigurationError, VisionProviderError, analyze_reference_image
 from .seller_trust import assess_url, label_results, seller_host_for_url
 from .page_inspection import inspect_product_page
-from .profile_store import delete_profile, initialize_profile_store, read_profile, save_profile
-from .schemas import LocalProfileInput
+from .profile_store import (SESSION_LIFETIME, NameMismatchError, ProfileStoreError, end_session, initialize_profile_store,
+                            read_profile, rename_profile, session_user, sign_in, start_session)
+from .schemas import BankAccount, BankAccountCreate, Me, ProfileName, SignIn
 from .india_price import listing_price_paise
 from .cart_capture import dismiss_capture, extension_origin, is_extension_request, latest_capture, record_capture
 from .categories import canonical_category, is_known_category
@@ -34,10 +38,32 @@ async def lifespan(_: FastAPI):
     load_dotenv(Path(__file__).resolve().parents[1] / ".env")
     initialize_database()
     initialize_profile_store()
+    initialize_bank_store()
     yield
 
 
-app = FastAPI(title="ATLAS", description="Agent payment security testbed", version="0.3.0", lifespan=lifespan)
+SESSION_COOKIE = "atlas_session"
+# Everything else needs a signed-in user, including endpoints added later. The browser extension
+# has no session; its capture endpoint checks the extension's own origin instead.
+PUBLIC_PATHS = {"/api/health", "/api/auth/login", "/api/auth/logout", "/api/cart/capture", "/api/sellers/assess"}
+
+
+def require_login(request: Request) -> str:
+    """The signed-in user's id, taken only from the session cookie."""
+    if request.url.path in PUBLIC_PATHS:
+        return ""
+    user_id = session_user(request.cookies.get(SESSION_COOKIE))
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="Log in to continue.")
+    return user_id
+
+
+def user_service(user_id: str = Depends(require_login)) -> AtlasService:
+    return AtlasService(user_id)
+
+
+app = FastAPI(title="ATLAS", description="Agent payment security testbed", version="0.4.0", lifespan=lifespan,
+              dependencies=[Depends(require_login)])
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8000",
@@ -53,27 +79,71 @@ def health() -> dict[str, str]:
     return {"status": "ok", "payment_mode": "simulation"}
 
 
-@app.get("/api/local-profile")
-def get_local_profile() -> dict:
+@app.exception_handler(ProfileStoreError)
+def profile_store_unavailable(_: Request, exc: ProfileStoreError) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+def _me(user_id: str) -> dict:
+    return {**read_profile(user_id), "bank_accounts": list_accounts(user_id)}
+
+
+def _account_event(event_type: str, user_id: str, decision: str, **details: str) -> None:
+    """Audit events hold the user's random id, never their name or phone number."""
+    with database() as conn:
+        append_audit_event(conn, event_type, None, None, decision, {"user_id": user_id, **details})
+
+
+@app.post("/api/auth/login", response_model=Me)
+def login(payload: SignIn, response: Response) -> dict:
+    """Open the profile for this phone number, or start one. This separates users; it does not verify them."""
     try:
-        return {"profile": read_profile()}
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        user_id, created = sign_in(payload.full_name, payload.phone)
+    except NameMismatchError as exc:
+        _account_event("sign_in_denied", exc.user_id, "denied", reason_code="NAME_MISMATCH")
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    open_wallet(user_id)
+    _account_event("profile_created" if created else "signed_in", user_id, "allowed")
+    response.set_cookie(SESSION_COOKIE, start_session(user_id), max_age=int(SESSION_LIFETIME.total_seconds()),
+                        httponly=True, samesite="strict")
+    return _me(user_id)
 
 
-@app.put("/api/local-profile")
-def put_local_profile(payload: LocalProfileInput) -> dict[str, str]:
+@app.post("/api/auth/logout")
+def logout(request: Request, response: Response) -> dict[str, str]:
+    end_session(request.cookies.get(SESSION_COOKIE))
+    response.delete_cookie(SESSION_COOKIE, httponly=True, samesite="strict")
+    return {"status": "signed_out"}
+
+
+@app.get("/api/me", response_model=Me)
+def get_me(user_id: str = Depends(require_login)) -> dict:
+    return _me(user_id)
+
+
+@app.put("/api/me", response_model=Me)
+def rename_me(payload: ProfileName, user_id: str = Depends(require_login)) -> dict:
+    rename_profile(user_id, payload.full_name)
+    return _me(user_id)
+
+
+@app.post("/api/bank-accounts", response_model=BankAccount)
+def add_bank_account(payload: BankAccountCreate, user_id: str = Depends(require_login)) -> dict:
+    """Add a pretend bank account. ATLAS makes up its number; none can be sent."""
     try:
-        updated_at = save_profile(payload.full_name, payload.email, payload.phone)
-        return {"status": "saved_encrypted_for_current_windows_user", "updated_at": updated_at}
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        account = add_account(user_id, payload.bank_name, payload.account_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _account_event("bank_account_added", user_id, "added", account_id=account["account_id"])
+    return account
 
 
-@app.delete("/api/local-profile")
-def remove_local_profile() -> dict[str, str]:
-    delete_profile()
-    return {"status": "deleted"}
+@app.delete("/api/bank-accounts/{account_id}")
+def remove_bank_account(account_id: str, user_id: str = Depends(require_login)) -> dict[str, str]:
+    if not remove_account(user_id, account_id):
+        raise HTTPException(status_code=404, detail="Bank account not found")
+    _account_event("bank_account_removed", user_id, "removed", account_id=account_id)
+    return {"status": "removed"}
 
 
 def _store_candidates(results: list[dict]) -> list[dict]:
@@ -126,7 +196,7 @@ def agent_search(payload: ProductSearchRequest) -> dict:
                     key=lambda c: (not looks_like_listing_page(c["title"], c["url"]), c["rank_score"], c.get("score") or 0),
                     reverse=True)  # single-product pages first; review and category pages last
     with database() as conn:
-        service._event(conn, "agent_search_completed", None, None, outcome["mode"], {
+        append_audit_event(conn, "agent_search_completed", None, None, outcome["mode"], {
             "queries": outcome["queries"], "candidate_count": len(stored),
             "pick_candidate_ids": [p["candidate_id"] for p in picks],
             "fallback": outcome["fallback_reason"] is not None,
@@ -203,7 +273,7 @@ def agent_rerank(payload: AgentRerankRequest) -> dict:
     outcome = rerank_with_ai(payload.request, payload.category, payload.required_features,
                              payload.max_price_paise, candidates)
     with database() as conn:
-        service._event(conn, "agent_rerank_completed", None, None, outcome["mode"], {
+        append_audit_event(conn, "agent_rerank_completed", None, None, outcome["mode"], {
             "candidate_count": len(candidates),
             "pick_candidate_ids": [p["candidate_id"] for p in outcome["picks"]],
             "fallback": outcome["fallback_reason"] is not None,
@@ -249,7 +319,7 @@ def inspect_candidate(candidate_id: str) -> ProductInspection:
             "UPDATE search_candidates SET inspection_json=?,inspected_at=? WHERE candidate_id=?",
             (json_dump(result.model_dump(mode="json")), checked_at, candidate_id),
         )
-        service._event(conn, "product_listing_inspected", None, None, result.status, {
+        append_audit_event(conn, "product_listing_inspected", None, None, result.status, {
             "candidate_id": candidate_id, "source_domain": candidate["source_domain"],
         })
         conn.commit()
@@ -257,7 +327,7 @@ def inspect_candidate(candidate_id: str) -> ProductInspection:
 
 
 @app.post("/api/mandates", response_model=Mandate)
-def create_mandate(payload: MandateCreate) -> Mandate:
+def create_mandate(payload: MandateCreate, service: AtlasService = Depends(user_service)) -> Mandate:
     try:
         return service.create_mandate(payload)
     except ValueError as exc:
@@ -265,12 +335,12 @@ def create_mandate(payload: MandateCreate) -> Mandate:
 
 
 @app.get("/api/mandates", response_model=list[Mandate])
-def list_mandates() -> list[Mandate]:
+def list_mandates(service: AtlasService = Depends(user_service)) -> list[Mandate]:
     return service.list_mandates()
 
 
 @app.post("/api/mandates/{mandate_id}/revoke", response_model=Mandate)
-def revoke_mandate(mandate_id: str) -> Mandate:
+def revoke_mandate(mandate_id: str, service: AtlasService = Depends(user_service)) -> Mandate:
     try:
         return service.revoke_mandate(mandate_id)
     except KeyError as exc:
@@ -278,7 +348,7 @@ def revoke_mandate(mandate_id: str) -> Mandate:
 
 
 @app.post("/api/proposals", response_model=ReviewProposal)
-def create_proposal(payload: PurchaseRequest) -> ReviewProposal:
+def create_proposal(payload: PurchaseRequest, service: AtlasService = Depends(user_service)) -> ReviewProposal:
     try:
         return service.create_proposal(payload)
     except KeyError as exc:
@@ -288,7 +358,7 @@ def create_proposal(payload: PurchaseRequest) -> ReviewProposal:
 
 
 @app.post("/api/proposals/{proposal_id}/review", response_model=PurchaseResult)
-def review_proposal(proposal_id: str, payload: ReviewAction) -> PurchaseResult:
+def review_proposal(proposal_id: str, payload: ReviewAction, service: AtlasService = Depends(user_service)) -> PurchaseResult:
     try:
         return service.review(proposal_id, payload.action)
     except KeyError as exc:
@@ -296,23 +366,24 @@ def review_proposal(proposal_id: str, payload: ReviewAction) -> PurchaseResult:
 
 
 @app.get("/api/audit")
-def audit_events() -> list[dict]:
+def audit_events(service: AtlasService = Depends(user_service)) -> list[dict]:
     return service.audit_events()
 
 
 @app.get("/api/audit/verify")
 def verify_audit() -> dict:
     """Recompute the audit hash chain: valid is false if any past event was edited, removed or reordered."""
-    return service.verify_audit_chain()
+    with database() as conn:
+        return verify_audit_chain(conn)
 
 
 @app.get("/api/wallet", response_model=list[WalletSnapshot])
-def wallet_snapshot() -> list[dict]:
+def wallet_snapshot(service: AtlasService = Depends(user_service)) -> list[dict]:
     return service.wallet_snapshot()
 
 
 @app.get("/api/wallet/ledger", response_model=list[LedgerEntry])
-def wallet_ledger() -> list[dict]:
+def wallet_ledger(service: AtlasService = Depends(user_service)) -> list[dict]:
     return service.wallet_ledger()
 
 

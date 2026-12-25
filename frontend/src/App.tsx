@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 're
 import { type AddToCart, CategoryBar, CategoryGrid, CategoryPage, ProductPage, tidy, useRoute } from './Browse'
 import AtlasPay, { type AtlasPayView, type MandateDraft } from './AtlasPay'
 import Chat from './Chat'
+import { type Account, ProfilePage } from './Account'
 import Hero from './Hero'
 
 type Product = { product_id: string; name: string; category: string; seller: string; price_paise: number; source_candidate_id?: string | null; source_url?: string | null; allowlisted_site?: string | null; selected_options?: string | null; simulation_only?: boolean }
@@ -17,8 +18,8 @@ export type Need = { request: string; category: string; features: string[]; budg
 /** A product on its way to payment. Without details, the backend uses the price it saved or saw itself. */
 type Purchase = { item: SearchCandidate; need: Need; details?: { price_paise?: number; options?: string } }
 
-// Same origin when the backend serves this page; the Vite dev server has no API of its own.
-const API = import.meta.env.DEV ? 'http://127.0.0.1:8000/api' : '/api'
+// Always the same origin, so the login cookie is sent. The Vite dev server passes /api on to the backend.
+const API = '/api'
 const WALLET_RUPEES = 20000 // the demo wallet's full balance, used when no budget is stated
 const LIMIT_DAYS = 30
 // Must match backend/atlas/categories.py CATEGORIES.
@@ -34,7 +35,7 @@ const inr = (paise: number) => new Intl.NumberFormat('en-IN', { style: 'currency
 const grouped = (digits: string) => digits && Number(digits).toLocaleString('en-IN')
 const hostOf = (url: string) => new URL(url).hostname.toLowerCase()
 
-export default function App() {
+export default function App({ account }: { account: Account }) {
   const [need, setNeed] = useState<Need>(NO_NEED)
   const [typedTotal, setTotal] = useState<string | null>(null)
   const [typedPerItem, setPerItem] = useState<string | null>(null)
@@ -51,7 +52,6 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [limitError, setLimitError] = useState('')
-  const [hasProfile, setHasProfile] = useState(false)
   const [payView, setPayView] = useState<AtlasPayView | null>(null)
   const [replacingMandateId, setReplacingMandateId] = useState<string | null>(null)
   const handledCapture = useRef<string | null>(null)
@@ -70,7 +70,7 @@ export default function App() {
     if (!goToCheckout.current) window.scrollTo(0, route.scroll)
   }, [route])
   useEffect(() => {
-    if (goToCheckout.current && !route.category && chosen) {
+    if (goToCheckout.current && !route.category && !route.profile && chosen) {
       goToCheckout.current = false
       const checkout = document.getElementById('checkout')
       checkout?.scrollIntoView({ block: 'start' }); checkout?.focus({ preventScroll: true })
@@ -90,7 +90,6 @@ export default function App() {
       setMandate(rows.find(m => m.status === 'active') ?? null)
     }).catch(() => undefined)
     refreshWallet()
-    fetch(`${API}/local-profile`).then(r => r.ok ? r.json() : null).then(data => setHasProfile(Boolean(data?.profile))).catch(() => undefined)
   }, [])
 
   function select(item: SearchCandidate, forNeed: Need) {
@@ -134,11 +133,6 @@ export default function App() {
       if (!response.ok) { setPayView({ kind: 'message', text: data.detail ?? 'This product could not be added.' }); return }
       await buy({ item: data, need: { ...NO_NEED, request: item.name, category }, details: { options: extras?.options, price_paise: extras?.price_rupees ? Math.round(extras.price_rupees * 100) : undefined } })
     } catch { setPayView({ kind: 'message', text: 'ATLAS is not running. Start it, then try again.' }) }
-  }
-
-  async function deleteProfile() {
-    const response = await fetch(`${API}/local-profile`, { method: 'DELETE' }).catch(() => null)
-    if (response?.ok) setHasProfile(false)
   }
 
   // ---- Spending limit (a mandate). Requested here, approved by the user in ATLAS Pay.
@@ -283,11 +277,13 @@ export default function App() {
     <header className="top">
       <a className="wordmark" href="#/">ATLAS</a>
       <button className="wallet-button" type="button" onClick={() => setPayView({ kind: 'wallet' })}><b>{customer ? inr(customer.balance_paise) : 'Wallet'}</b> demo money</button>
+      <a className="me" href="#/profile" aria-label="Your profile" aria-current={route.profile ? 'page' : undefined}>{[...account.me.full_name][0].toUpperCase()}</a>
     </header>
-    <CategoryBar active={route.category} />
+    <CategoryBar active={route.category} home={!route.category && !route.profile} />
     <main className="page">
+      {route.profile && <ProfilePage {...account} />}
       {route.product && <ProductPage key={route.product} api={API} category={route.category!} id={route.product} back={route.listing} onAdd={addToCart} />}
-      {route.listing ? <div hidden={Boolean(route.product)}><CategoryPage key={route.listing} api={API} category={route.listing} onAdd={addToCart} /></div> : <div hidden={Boolean(route.product)}>
+      {route.listing ? <div hidden={Boolean(route.product)}><CategoryPage key={route.listing} api={API} category={route.listing} onAdd={addToCart} /></div> : <div hidden={Boolean(route.product) || route.profile}>
         <Hero api={API} onAsk={text => setAsked({ text })} />
         <section className="limit" aria-label="Spending limit">
           {active ? <>
@@ -328,6 +324,6 @@ export default function App() {
     <Chat api={API} walletRupees={WALLET_RUPEES} canQuickBuy={canQuickBuy} asked={asked}
       onChooseWeb={(item, forNeed) => { select(item, forNeed); openCheckout() }}
       onQuickBuy={(item, forNeed) => buy({ item, need: forNeed })} />
-    {payView && <AtlasPay key={payView.kind === 'pay' ? payView.request.proposal_id : payView.kind} view={payView} raise={raiseLimit()} wallet={customer} ledger={ledger} mandate={active} hasProfile={hasProfile} onDeleteProfile={deleteProfile} onClose={closePay} onApproveMandate={approveLimit} onPay={review} onRevoke={revokeMandate} />}
+    {payView && <AtlasPay key={payView.kind === 'pay' ? payView.request.proposal_id : payView.kind} view={payView} raise={raiseLimit()} wallet={customer} ledger={ledger} mandate={active} onClose={closePay} onApproveMandate={approveLimit} onPay={review} onRevoke={revokeMandate} />}
   </>
 }

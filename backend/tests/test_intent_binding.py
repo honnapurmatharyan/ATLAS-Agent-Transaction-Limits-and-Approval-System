@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from atlas import database
 from atlas.schemas import MandateCreate, PurchaseIntent, PurchaseRequest
-from atlas.service import AtlasService
+from signed_in import user_service
 
 
 class IntentBindingTests(unittest.TestCase):
@@ -15,7 +15,7 @@ class IntentBindingTests(unittest.TestCase):
         self.db_patch = patch.object(database, "DB_PATH", Path(self.temp_dir.name) / "test.sqlite3")
         self.db_patch.start()
         database.initialize_database()
-        self.service = AtlasService()
+        self.service = user_service()
         self.mandate = self.service.create_mandate(MandateCreate(
             max_total_paise=500_000,
             max_per_transaction_paise=300_000,

@@ -3,13 +3,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
-
 from atlas import database
 from atlas.cart_capture import DEFAULT_EXTENSION_ID
-from atlas.main import app
 from atlas.schemas import MandateCreate, PurchaseIntent, PurchaseRequest
-from atlas.service import AtlasService
+from signed_in import signed_in_client, user_service
 
 EXT_HEADERS = {"Origin": f"chrome-extension://{DEFAULT_EXTENSION_ID}", "X-ATLAS-Extension": "1"}
 SHOE = {
@@ -27,7 +24,7 @@ class CartCaptureTests(unittest.TestCase):
         self.db_patch = patch.object(database, "DB_PATH", Path(self.temp_dir.name) / "test.sqlite3")
         self.db_patch.start()
         database.initialize_database()
-        self.client = TestClient(app)
+        self.client = signed_in_client(self)
 
     def tearDown(self):
         self.db_patch.stop()
@@ -74,7 +71,7 @@ class CartCaptureTests(unittest.TestCase):
 
     def test_captured_item_goes_through_the_normal_gate_and_review(self):
         capture_id = self.client.post("/api/cart/capture", json=SHOE, headers=EXT_HEADERS).json()["capture_id"]
-        service = AtlasService()
+        service = user_service()
         mandate = service.create_mandate(MandateCreate(max_total_paise=1_500_000, max_per_transaction_paise=1_500_000,
                                                        duration_days=30, approved_sellers=["www.nike.in"]))
         request = dict(mandate_id=mandate.mandate_id, request="Black running shoes", candidate_id=capture_id,

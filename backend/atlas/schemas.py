@@ -1,10 +1,12 @@
+import re
 from datetime import datetime
 from enum import StrEnum
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .bank_store import BANKS
 from .categories import CATEGORIES, canonical_category
 
 
@@ -332,20 +334,64 @@ class ReviewAction(BaseModel):
     action: str = Field(pattern="^(approve|reject)$")
 
 
-class LocalProfileInput(BaseModel):
-    full_name: str = Field(default="", max_length=120)
-    email: str = Field(default="", max_length=254)
-    phone: str = Field(default="", max_length=40)
-    save_consent: bool
+def _person_name(value: str) -> str:
+    name = " ".join(value.split())
+    if len(name) < 2 or any(ch.isdigit() for ch in name):
+        raise ValueError("Enter your name in letters")
+    return name
 
-    @model_validator(mode="after")
-    def require_consent_and_some_data(self):
-        if not self.save_consent:
-            raise ValueError("Explicit consent is required to save profile data")
-        self.full_name, self.email, self.phone = self.full_name.strip(), self.email.strip(), self.phone.strip()
-        if not any((self.full_name, self.email, self.phone)):
-            raise ValueError("Enter at least one profile detail")
-        return self
+
+class ProfileName(BaseModel):
+    full_name: str = Field(max_length=80)
+
+    @field_validator("full_name")
+    @classmethod
+    def clean_name(cls, value: str) -> str:
+        return _person_name(value)
+
+
+class SignIn(ProfileName):
+    phone: str = Field(max_length=20)
+
+    @field_validator("phone")
+    @classmethod
+    def indian_mobile(cls, value: str) -> str:
+        digits = re.sub(r"[\s-]", "", value)
+        match = re.fullmatch(r"(?:\+91|91|0)?([6-9][0-9]{9})", digits)
+        if not match:
+            raise ValueError("Enter a 10-digit mobile number")
+        return match.group(1)
+
+
+class BankAccountCreate(BaseModel):
+    """There is deliberately no account number or IFSC here, and unknown fields are refused:
+    ATLAS makes them up, so a real bank account can never be sent."""
+    model_config = ConfigDict(extra="forbid")
+    bank_name: str
+    account_type: Literal["savings", "current"]
+
+    @field_validator("bank_name")
+    @classmethod
+    def demo_bank_only(cls, value: str) -> str:
+        if value not in BANKS:
+            raise ValueError("Choose one of the demo banks")
+        return value
+
+
+class BankAccount(BaseModel):
+    account_id: str
+    bank_name: str
+    account_type: Literal["savings", "current"]
+    account_number: str
+    ifsc: str
+    created_at: datetime
+
+
+class Me(BaseModel):
+    full_name: str
+    phone: str
+    created_at: datetime
+    bank_accounts: list[BankAccount]
 
 
 class PurchaseResult(BaseModel):

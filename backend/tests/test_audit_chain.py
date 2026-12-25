@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from atlas import database
 from atlas.schemas import MandateCreate
-from atlas.service import AtlasService
+from signed_in import signed_in_client, user_service
 
 
 class AuditChainTests(unittest.TestCase):
@@ -15,7 +15,7 @@ class AuditChainTests(unittest.TestCase):
         self.db_patch = patch.object(database, "DB_PATH", Path(self.temp_dir.name) / "test.sqlite3")
         self.db_patch.start()
         database.initialize_database()
-        service = AtlasService()
+        service = user_service()
         mandate = service.create_mandate(MandateCreate(max_total_paise=500_000, max_per_transaction_paise=500_000,
                                                        duration_days=30))
         service.revoke_mandate(mandate.mandate_id)
@@ -55,9 +55,7 @@ class AuditChainTests(unittest.TestCase):
         self.assertTrue(self.verify()["valid"])
 
     def test_verify_endpoint(self):
-        from fastapi.testclient import TestClient
-        from atlas.main import app
-        response = TestClient(app).get("/api/audit/verify")
+        response = signed_in_client(self).get("/api/audit/verify")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["valid"])
 

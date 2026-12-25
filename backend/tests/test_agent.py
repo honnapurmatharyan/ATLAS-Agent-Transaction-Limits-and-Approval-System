@@ -6,10 +6,9 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from fastapi.testclient import TestClient
-
 from atlas import ai_client, database
 from atlas.agent import keyword_search, rerank_with_ai, suggest_intent
+from signed_in import signed_in_client
 
 APPLE = "https://www.apple.com/in/shop/product/"
 
@@ -271,8 +270,7 @@ class AgentEndpointTests(unittest.TestCase):
         self.db_patch = patch.object(database, "DB_PATH", Path(self.temp_dir.name) / "test.sqlite3")
         self.db_patch.start()
         database.initialize_database()
-        from atlas.main import app
-        self.client = TestClient(app)
+        self.client = signed_in_client(self)
 
     def tearDown(self):
         self.db_patch.stop()

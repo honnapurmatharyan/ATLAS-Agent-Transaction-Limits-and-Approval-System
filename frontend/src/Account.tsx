@@ -1,0 +1,162 @@
+// Logging in, the first bank account, and the profile page. Nothing of ATLAS is shown before login.
+import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react'
+import App from './App'
+
+type BankAccount = { account_id: string; bank_name: string; account_type: 'savings' | 'current'; account_number: string; ifsc: string }
+export type Me = { full_name: string; phone: string; created_at: string; bank_accounts: BankAccount[] }
+export type Account = { me: Me; reload: () => Promise<void>; logOut: () => Promise<void> }
+
+const API = '/api'
+// Invented banks. Must match backend/atlas/bank_store.py BANKS.
+const BANKS = ['Banyan Demo Bank', 'Lotus Demo Bank', 'Monsoon Demo Bank', 'Peacock Demo Bank']
+const NOT_RUNNING = 'ATLAS is not running. Start it, then try again.'
+
+/** Sends a request and returns its answer, or throws an error whose message can be shown as it is. */
+async function send<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await fetch(`${API}${path}`, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined })
+    .catch(() => { throw new Error(NOT_RUNNING) })
+  const data = await response.json().catch(() => ({}))
+  if (response.ok) return data
+  const detail = Array.isArray(data.detail) ? String(data.detail[0]?.msg ?? '').replace(/^Value error, /, '') : data.detail
+  throw new Error(detail || 'Something went wrong. Try again.')
+}
+
+/** Runs a form's request, keeping its button disabled and its error on screen. */
+function useSend() {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function run(work: () => Promise<void>) {
+    setBusy(true); setError('')
+    try { await work() } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
+  }
+  return { busy, error, run }
+}
+
+export default function Gate() {
+  const [me, setMe] = useState<Me | null>(null)
+  const [state, setState] = useState<'loading' | 'out' | 'setup' | 'in' | 'offline'>('loading')
+
+  const enter = useCallback((next: Me) => {
+    setMe(next)
+    // The first page after logging in is adding a bank account. It stays until the user continues.
+    setState(before => next.bank_accounts.length === 0 || before === 'setup' ? 'setup' : 'in')
+  }, [])
+  const reload = useCallback(async () => {
+    const response = await fetch(`${API}/me`).catch(() => null)
+    if (response?.ok) enter(await response.json())
+    else if (response?.status === 401) { setMe(null); setState('out') }
+    else setState(before => before === 'loading' ? 'offline' : before)
+  }, [enter])
+  useEffect(() => {
+    reload()
+    window.addEventListener('focus', reload) // the login may have ended, or changed in another tab
+    return () => window.removeEventListener('focus', reload)
+  }, [reload])
+
+  async function logOut() {
+    await fetch(`${API}/auth/logout`, { method: 'POST' }).catch(() => undefined)
+    window.location.hash = '#/'
+    await reload()
+  }
+
+  if (state === 'offline') return <Room><h1>ATLAS is not running</h1><button className="button gold-button" type="button" onClick={reload}>Try again</button></Room>
+  if (state === 'out') return <Login onIn={enter} />
+  if (!me) return null
+  if (state === 'setup') return <FirstBank me={me} reload={reload} logOut={logOut} onDone={() => setState('in')} />
+  return <App key={me.phone} account={{ me, reload, logOut }} />
+}
+
+function Room({ children }: { children: ReactNode }) {
+  return <main className="room"><div className="arch"><p className="wordmark">ATLAS</p>{children}</div></main>
+}
+
+function Login({ onIn }: { onIn: (me: Me) => void }) {
+  const [name, setName] = useState('')
+  const [phone, setPhone] = useState('')
+  const { busy, error, run } = useSend()
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    run(async () => onIn(await send<Me>('POST', '/auth/login', { full_name: name, phone })))
+  }
+  return <Room>
+    <h1>Log in</h1>
+    <form className="fields" onSubmit={submit}>
+      <label>Name<input autoFocus required maxLength={80} autoComplete="name" value={name} onChange={e => setName(e.target.value)} /></label>
+      <label>Phone number<span className="phone"><i>+91</i><input required type="tel" inputMode="numeric" maxLength={16} autoComplete="tel-national" value={phone} onChange={e => setPhone(e.target.value)} /></span></label>
+      {error && <p className="warning" role="alert">{error}</p>}
+      <button className="button gold-button" type="submit" disabled={busy}>{busy ? 'Opening…' : 'Continue'}</button>
+    </form>
+    <p className="small">A new number starts a new profile. There is no password, so anyone who knows your name and number can open yours on this computer.</p>
+  </Room>
+}
+
+function BankForm({ holder, onAdded, onCancel }: { holder: string; onAdded: () => Promise<void>; onCancel?: () => void }) {
+  const [bank, setBank] = useState(BANKS[0])
+  const [type, setType] = useState('savings')
+  const { busy, error, run } = useSend()
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    run(async () => { await send('POST', '/bank-accounts', { bank_name: bank, account_type: type }); await onAdded() })
+  }
+  return <form className="fields bank-form" onSubmit={submit}>
+    <fieldset><legend>Bank</legend><div className="choices">{BANKS.map(b => <label key={b}><input type="radio" name="bank" checked={bank === b} onChange={() => setBank(b)} />{b}</label>)}</div></fieldset>
+    <fieldset><legend>Account type</legend><div className="choices">{['savings', 'current'].map(t => <label key={t}><input type="radio" name="type" checked={type === t} onChange={() => setType(t)} />{t === 'savings' ? 'Savings' : 'Current'}</label>)}</div></fieldset>
+    <dl className="made-up"><div><dt>Account holder</dt><dd>{holder}</dd></div><div><dt>Account number and IFSC</dt><dd>Made up by ATLAS</dd></div></dl>
+    {error && <p className="warning" role="alert">{error}</p>}
+    <div className="chat-row"><button className="button" type="submit" disabled={busy}>{busy ? 'Adding…' : 'Add account'}</button>{onCancel && <button className="link" type="button" onClick={onCancel}>Cancel</button>}</div>
+  </form>
+}
+
+function BankCard({ account, holder, onRemove }: { account: BankAccount; holder: string; onRemove?: () => void }) {
+  return <li className="bank-card">
+    <div><b>{account.bank_name}</b><span>{account.account_type === 'savings' ? 'Savings' : 'Current'}</span></div>
+    <strong>{account.account_number.replace(/(.{4})(?=.)/g, '$1 ')}</strong>
+    <div><span>{holder}</span><span>IFSC {account.ifsc}</span></div>
+    {onRemove && <button className="link" type="button" aria-label={`Remove ${account.bank_name} account ending ${account.account_number.slice(-4)}`} onClick={onRemove}>Remove</button>}
+  </li>
+}
+
+const PRETEND = 'Pretend accounts only. Never enter real bank details in ATLAS.'
+
+function FirstBank({ me, reload, logOut, onDone }: Account & { onDone: () => void }) {
+  const [adding, setAdding] = useState(me.bank_accounts.length === 0)
+  return <>
+    <header className="top"><span className="wordmark">ATLAS</span><button className="link" type="button" onClick={logOut}>Log out</button></header>
+    <main className="page account">
+      <h1>{me.bank_accounts.length ? 'Your bank accounts' : 'Add a bank account'}</h1>
+      <p className="note">{PRETEND}</p>
+      {me.bank_accounts.length > 0 && <ul className="bank-cards">{me.bank_accounts.map(a => <BankCard key={a.account_id} account={a} holder={me.full_name} />)}</ul>}
+      {adding ? <BankForm holder={me.full_name} onAdded={async () => { await reload(); setAdding(false) }} onCancel={me.bank_accounts.length ? () => setAdding(false) : undefined} />
+        : <div className="chat-row"><button className="button" type="button" onClick={onDone}>Continue to ATLAS</button><button className="link" type="button" onClick={() => setAdding(true)}>Add another</button></div>}
+    </main>
+  </>
+}
+
+export function ProfilePage({ me, reload, logOut }: Account) {
+  const [name, setName] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
+  const { busy, error, run } = useSend()
+  function rename(event: FormEvent) {
+    event.preventDefault()
+    run(async () => { await send('PUT', '/me', { full_name: name }); await reload(); setName(null) })
+  }
+  return <section className="account">
+    <div className="account-head">
+      <div>
+        {name === null ? <h1>{me.full_name}</h1> : <form className="fields rename" onSubmit={rename}>
+          <label>Name<input autoFocus required maxLength={80} value={name} onChange={e => setName(e.target.value)} /></label>
+          <button className="button" type="submit" disabled={busy}>Save</button><button className="link" type="button" onClick={() => setName(null)}>Cancel</button>
+        </form>}
+        <p className="note">+91 {me.phone.slice(0, 5)} {me.phone.slice(5)}</p>
+      </div>
+      <div className="chat-row">{name === null && <button className="link" type="button" onClick={() => setName(me.full_name)}>Change name</button>}<button className="link" type="button" onClick={logOut}>Log out</button></div>
+    </div>
+    <h2>Bank accounts</h2>
+    <p className="note">{PRETEND} Payments use your demo wallet.</p>
+    <ul className="bank-cards">{me.bank_accounts.map(a => <BankCard key={a.account_id} account={a} holder={me.full_name}
+      onRemove={me.bank_accounts.length > 1 ? () => run(async () => { await send('DELETE', `/bank-accounts/${a.account_id}`); await reload() }) : undefined} />)}</ul>
+    {error && <p className="warning" role="alert">{error}</p>}
+    {adding ? <BankForm holder={me.full_name} onAdded={async () => { await reload(); setAdding(false) }} onCancel={() => setAdding(false)} />
+      : <button className="button" type="button" onClick={() => setAdding(true)}>Add a bank account</button>}
+  </section>
+}

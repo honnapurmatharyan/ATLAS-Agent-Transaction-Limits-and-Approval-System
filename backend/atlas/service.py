@@ -4,7 +4,7 @@ from uuid import uuid4
 from .catalog import search_catalog
 from .agent import looks_like_listing_page
 from .categories import canonical_category, infer_category
-from .database import append_audit_event, database, json_dump, json_load, verify_audit_chain
+from .database import append_audit_event, database, json_dump, json_load
 from .policy import check_proposal
 from .payment_rail import rail
 from .schemas import DEMO_SELLER
@@ -63,7 +63,10 @@ def proposal_from_row(row) -> ReviewProposal:
 
 
 class AtlasService:
-    def __init__(self, payment_rail=rail) -> None:
+    """Everything one signed-in user can do. Another user's limits and proposals do not exist here."""
+
+    def __init__(self, user_id: str, payment_rail=rail) -> None:
+        self.user_id = user_id
         self.payment_rail = payment_rail
 
     def create_mandate(self, payload: MandateCreate) -> Mandate:
@@ -87,10 +90,10 @@ class AtlasService:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 """INSERT INTO mandates
-                (mandate_id,max_total_paise,max_per_transaction_paise,amount_spent_paise,reserve_remaining_paise,released_paise,approved_sellers_json,status,created_at,expires_at)
-                VALUES (?,?,?,0,?,0,?,'active',?,?)""",
+                (mandate_id,max_total_paise,max_per_transaction_paise,amount_spent_paise,reserve_remaining_paise,released_paise,approved_sellers_json,status,created_at,expires_at,user_id)
+                VALUES (?,?,?,0,?,0,?,'active',?,?,?)""",
                 (mandate_id, payload.max_total_paise, payload.max_per_transaction_paise,
-                 payload.max_total_paise, json_dump(sellers), created.isoformat(), expires.isoformat()),
+                 payload.max_total_paise, json_dump(sellers), created.isoformat(), expires.isoformat(), self.user_id),
             )
             self.payment_rail.reserve(conn, mandate_id, payload.max_total_paise, created.isoformat())
             self._event(conn, "mandate_created", mandate_id, None, "active", {
@@ -109,7 +112,7 @@ class AtlasService:
         with database() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._expire_due_mandates(conn)
-            rows = conn.execute("SELECT * FROM mandates ORDER BY created_at DESC").fetchall()
+            rows = conn.execute("SELECT * FROM mandates WHERE user_id=? ORDER BY created_at DESC", (self.user_id,)).fetchall()
             conn.commit()
         return [mandate_from_row(row) for row in rows]
 
@@ -117,7 +120,7 @@ class AtlasService:
         with database() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._expire_due_mandates(conn, mandate_id)
-            row = conn.execute("SELECT * FROM mandates WHERE mandate_id=?", (mandate_id,)).fetchone()
+            row = conn.execute("SELECT * FROM mandates WHERE mandate_id=? AND user_id=?", (mandate_id, self.user_id)).fetchone()
             conn.commit()
         if row is None:
             raise KeyError("Mandate not found")
@@ -127,7 +130,7 @@ class AtlasService:
         with database() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._expire_due_mandates(conn, mandate_id)
-            row = conn.execute("SELECT * FROM mandates WHERE mandate_id=?", (mandate_id,)).fetchone()
+            row = conn.execute("SELECT * FROM mandates WHERE mandate_id=? AND user_id=?", (mandate_id, self.user_id)).fetchone()
             if row is None:
                 conn.rollback()
                 raise KeyError("Mandate not found")
@@ -146,9 +149,9 @@ class AtlasService:
         with database() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._expire_due_mandates(conn, payload.mandate_id)
-            mandate = conn.execute("SELECT * FROM mandates WHERE mandate_id=?", (payload.mandate_id,)).fetchone()
+            mandate = conn.execute("SELECT * FROM mandates WHERE mandate_id=? AND user_id=?", (payload.mandate_id, self.user_id)).fetchone()
             if mandate is None:
-                self._event(conn, "proposal_request_denied", payload.mandate_id, None, "denied", {"reason_code": "MANDATE_NOT_FOUND"})
+                self._event(conn, "proposal_request_denied", payload.mandate_id, None, "denied", {"reason_code": "MANDATE_NOT_FOUND", "user_id": self.user_id})
                 conn.commit()
                 raise KeyError("Mandate not found")
             if mandate["status"] != MandateStatus.ACTIVE:
@@ -269,8 +272,8 @@ class AtlasService:
             row = conn.execute(
                 """SELECT p.*,m.status AS mandate_status,m.max_total_paise,m.max_per_transaction_paise,m.amount_spent_paise,
                 m.reserve_remaining_paise,m.released_paise,m.approved_sellers_json,m.expires_at FROM proposals p JOIN mandates m ON m.mandate_id=p.mandate_id
-                WHERE p.proposal_id=?""",
-                (proposal_id,),
+                WHERE p.proposal_id=? AND m.user_id=?""",
+                (proposal_id, self.user_id),
             ).fetchone()
             if row is None:
                 conn.rollback()
@@ -280,8 +283,8 @@ class AtlasService:
             row = conn.execute(
                 """SELECT p.*,m.status AS mandate_status,m.max_total_paise,m.max_per_transaction_paise,m.amount_spent_paise,
                 m.reserve_remaining_paise,m.released_paise,m.approved_sellers_json,m.expires_at FROM proposals p JOIN mandates m ON m.mandate_id=p.mandate_id
-                WHERE p.proposal_id=?""",
-                (proposal_id,),
+                WHERE p.proposal_id=? AND m.user_id=?""",
+                (proposal_id, self.user_id),
             ).fetchone()
             if row["policy_status"] != DecisionStatus.PENDING_REVIEW:
                 conn.rollback()
@@ -357,7 +360,10 @@ class AtlasService:
 
     def audit_events(self) -> list[dict]:
         with database() as conn:
-            rows = conn.execute("SELECT * FROM audit_events ORDER BY created_at DESC LIMIT 500").fetchall()
+            rows = conn.execute(
+                """SELECT * FROM audit_events WHERE json_extract(details_json,'$.user_id')=?
+                OR mandate_id IN (SELECT mandate_id FROM mandates WHERE user_id=?) ORDER BY seq DESC LIMIT 500""",
+                (self.user_id, self.user_id)).fetchall()
         return [{
             "event_id": row["event_id"],
             "event_type": row["event_type"],
@@ -368,15 +374,11 @@ class AtlasService:
             "created_at": row["created_at"],
         } for row in rows]
 
-    def verify_audit_chain(self) -> dict:
-        with database() as conn:
-            return verify_audit_chain(conn)
-
     def wallet_snapshot(self) -> list[dict]:
-        return self.payment_rail.wallet_snapshot()
+        return self.payment_rail.wallet_snapshot(self.user_id)
 
     def wallet_ledger(self) -> list[dict]:
-        return self.payment_rail.ledger_entries()
+        return self.payment_rail.ledger_entries(self.user_id)
 
     @staticmethod
     def _event(conn, event_type: str, mandate_id: str | None, proposal_id: str | None, decision: str | None, details: dict) -> None:
@@ -394,6 +396,3 @@ class AtlasService:
             self.payment_rail.release_reserve(conn, row["mandate_id"], released, now, "EXPIRED")
             conn.execute("UPDATE mandates SET status='expired',reserve_remaining_paise=0,released_paise=released_paise+? WHERE mandate_id=?", (released, row["mandate_id"]))
             self._event(conn, "mandate_expired", row["mandate_id"], None, "expired", {"released_paise": released})
-
-
-service = AtlasService()
