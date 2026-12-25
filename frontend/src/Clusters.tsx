@@ -33,10 +33,10 @@ function Cluster({ title, items, all, wide }: { title: string; items: Pick[]; al
 
 function Strip({ title, items }: { title: string; items: Pick[] }) {
   if (items.length < 5) return null
-  return <section className="strip"><i className="bulbs" /><h2>{title}</h2><div className="strip-row" tabIndex={0} role="group" aria-label={title}>{items.map(p => <Item key={p.item_id} item={p} />)}</div></section>
+  return <section className="strip"><h2>{title}</h2><div className="strip-row" tabIndex={0} role="group" aria-label={title}>{items.map(p => <Item key={p.item_id} item={p} />)}</div></section>
 }
 
-/** An opening in the page through which the 3D scene shows one of its places (scene3d.ts). */
+/** An opening in the page through which the backdrop shows one of its places (scene.ts). */
 const Vista = ({ view, children }: { view: 'cabin' | 'baubles' | 'home'; children?: string }) => <div className="vista" data-view={view}>{children && <p>{children}</p>}</div>
 
 /** Leans the group under the mouse towards it. */
@@ -45,8 +45,8 @@ function lean(event: PointerEvent) {
   const card = (event.target as Element).closest<HTMLElement>('.cluster')
   if (!card) return
   const box = card.getBoundingClientRect()
-  card.style.setProperty('--ry', `${((event.clientX - box.left) / box.width - .5) * 5}deg`)
-  card.style.setProperty('--rx', `${(.5 - (event.clientY - box.top) / box.height) * 5}deg`)
+  card.style.setProperty('--ry', `${((event.clientX - box.left) / box.width - .5) * 2.4}deg`)
+  card.style.setProperty('--rx', `${(.5 - (event.clientY - box.top) / box.height) * 2.4}deg`)
 }
 
 export default function Clusters({ api }: { api: string }) {

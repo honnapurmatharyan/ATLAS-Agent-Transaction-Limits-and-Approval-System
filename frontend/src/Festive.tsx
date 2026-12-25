@@ -1,35 +1,37 @@
-// The Christmas and New Year backdrop. One 3D scene sits behind every page, seen from a different place on each.
+// The winter backdrop behind every page (scene.ts), and the light that follows the mouse across buttons.
 import { useEffect, useRef } from 'react'
-import type { SceneMode } from './scene3d'
+import { type SceneMode, startScene } from './scene'
 
 let mode: SceneMode = 'login'
 let apply: (mode: SceneMode) => void = () => undefined
 
-/** login: the full scene beside the form. home: the opening of the home page. page: a dim backdrop.
- *  about: the log cabin. */
 export function setScene(next: SceneMode) {
   mode = next
   document.documentElement.dataset.scene = next
   apply(next)
-  // The view jumps to its new place behind a short fade.
-  document.querySelector('.scene canvas.ready')?.animate?.([{ opacity: .15 }, { opacity: 1 }], 700)
+}
+
+/** Tells the button under the mouse where the light falls on it (--lx, --ly in keys.css). */
+function shine(event: PointerEvent) {
+  if (event.pointerType !== 'mouse') return
+  const key = (event.target as Element).closest?.<HTMLElement>('button,.button,.me,.see')
+  if (!key) return
+  const box = key.getBoundingClientRect()
+  key.style.setProperty('--lx', `${event.clientX - box.left}px`); key.style.setProperty('--ly', `${event.clientY - box.top}px`)
 }
 
 export function Backdrop() {
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
-    let scene: { setMode(mode: SceneMode): void; stop(): void } | undefined, stopped = false
+    let scene: ReturnType<typeof startScene> | undefined
     setScene(mode)
-    // Loaded separately, so the page itself never waits for it. Without WebGL the painted sky in the CSS stays.
-    import('./scene3d').then(({ makeOrnaments, startScene }) => {
-      if (stopped || !canvas.current) return
-      scene = startScene(canvas.current, window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+    document.addEventListener('pointermove', shine, { passive: true })
+    try {
+      scene = startScene(canvas.current!, window.matchMedia('(prefers-reduced-motion: reduce)').matches)
       apply = scene.setMode; apply(mode)
-      canvas.current.classList.add('ready')
-      window.setTimeout(makeOrnaments, 400)
       if (import.meta.env.MODE === 'test') Object.assign(window, { sceneTest: scene }) // left out of the real build
-    }).catch(() => undefined)
-    return () => { stopped = true; apply = () => undefined; scene?.stop() }
+    } catch { canvas.current?.remove() } // without WebGL the plain dark sky in the CSS stays
+    return () => { document.removeEventListener('pointermove', shine); apply = () => undefined; scene?.stop() }
   }, [])
-  return <><div className="scene" aria-hidden="true"><canvas ref={canvas} /></div><div className="snowfall" aria-hidden="true"><i /><i /></div></>
+  return <div className="scene" aria-hidden="true"><canvas ref={canvas} /></div>
 }

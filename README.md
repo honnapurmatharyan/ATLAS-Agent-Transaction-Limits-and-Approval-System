@@ -44,9 +44,11 @@ Frontend: http://localhost:5173
 
 ## The Christmas and New Year look
 
-The snow scene behind every page (`frontend/src/scene3d.ts`) is drawn in the browser with the `three` package, from shapes made in code. The still parts are drawn once per place and only moving parts are redrawn, so it runs on laptop graphics. Scrolling down the home page moves from the snowman to a log cabin, a branch of baubles and back; these openings are the `Vista` parts in `Clusters.tsx`. Between them the scene is dimmed so that products stay easy to read. People who turn on reduced motion get still pictures. The "2027" balloons are fixed in `scene3d.ts` (`['2', '0', '2', '7']`), as are "Start 2027 with something new" and "See you in 2027." in `Clusters.tsx`.
+Behind every page is one of three winter pictures: a lantern in the snow, a cabin among firs, and glass baubles on a branch. They are drawn from 3D models made for ATLAS, in `frontend/backdrop`, so there are no outside photos or licences. `frontend/src/scene.ts` shows them with live snow and flickering light, and moves between them as the home page scrolls (the `Vista` parts in `Clusters.tsx`). Between those openings the picture is dimmed so that products stay easy to read. People who turn on reduced motion get a still picture. "Start 2027 with something new" and "See you in 2027." are fixed text in `Clusters.tsx`.
 
-The category menu is the glass pill at the top (`Island.tsx`). It opens into snow globes holding a saved product from each category. The festive styles are in `festive.css`.
+To make a picture again, run `npm run dev` in `frontend` and open `/backdrop/index.html?shot=lantern&w=1920&h=1080&n=190` (shots: `lantern`, `valley`, `baubles`; the phone versions are 900 by 1600). Adding `&save=<address>` sends the finished files to a small receiver you run yourself; they belong in `frontend/src/backdrop`. Each takes several minutes and keeps the graphics card busy. The site itself only shows the finished pictures.
+
+The category menu is the glass pill at the top (`Island.tsx`). It opens into twelve glass dials, each with a saved product from that category. Colours and layout are in `festive.css`; the raised buttons are in `keys.css`.
 
 ## About page
 

@@ -1,4 +1,4 @@
-// The category menu: a small glass pill that stays on screen and opens into a shelf of snow globes,
+// The category menu: a small glass pill that stays on screen and opens into twelve glass dials,
 // one for each category, beside a product from the category being looked at.
 import { type CSSProperties, type PointerEvent, useEffect, useRef, useState } from 'react'
 import { type BrowseItem, CATEGORIES, hashFor, largePhoto, loadSaved, productHash, tidy } from './Browse'
@@ -14,7 +14,7 @@ const HOME = 'M4 11l8-7 8 7v9h-5v-6H9v6H4z'
 const Glyph = ({ path }: { path: string }) => <svg viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>
 
 type Shelf = { item: BrowseItem; count: number }
-// These stores photograph products on plain white, which sits cleanly inside a globe.
+// These stores photograph products on plain white, which sits cleanly under the glass.
 const CLEAN = ['Flipkart', 'Tata CLiQ', 'Reliance Digital']
 // Where the first of them has a styled or all-white photo, start further down the list.
 const START: Record<string, number> = { watch: 3, 'power bank': 12, backpack: 1 }
@@ -26,7 +26,7 @@ export default function Island({ api, active, home, label }: { api: string; acti
   const nav = useRef<HTMLElement>(null)
   const leaving = useRef(0)
   const hovered = useRef(false)
-  const chosen = useRef(false) // the person is pointing at a globe, so stop moving on by itself
+  const chosen = useRef(false) // the person is pointing at a dial, so stop moving on by itself
   const here = CATEGORIES.find(c => c.key === active)
   const countdown = untilNewYear()
 
@@ -73,8 +73,8 @@ export default function Island({ api, active, home, label }: { api: string; acti
       <Glyph path={here?.icon ?? HOME} /><b>{here?.label ?? label}</b>{countdown && <span>{countdown}</span>}
     </button>
     <div id="island-menu" className="island-menu" inert={!open} onClick={e => { if ((e.target as Element).closest('a')) setOpen(false) }}>
-      <div className="globes">{CATEGORIES.map((c, n) => <a key={c.key} className={n === look ? 'globe lit' : 'globe'} href={hashFor(c.key)} style={{ '--n': n } as CSSProperties} aria-current={active === c.key ? 'page' : undefined} onPointerEnter={() => at(n)} onFocus={() => at(n)}>
-        <span className="ball">{shelves[c.key] ? <img src={shelves[c.key].item.image_url!} alt="" referrerPolicy="no-referrer" /> : <Glyph path={c.icon} />}<i /></span>{c.label}
+      <div className="dials">{CATEGORIES.map((c, n) => <a key={c.key} className={n === look ? 'dial lit' : 'dial'} href={hashFor(c.key)} style={{ '--n': n } as CSSProperties} aria-current={active === c.key ? 'page' : undefined} onPointerEnter={() => at(n)} onFocus={() => at(n)}>
+        <span className="lens">{shelves[c.key] ? <img src={shelves[c.key].item.image_url!} alt="" referrerPolicy="no-referrer" /> : <Glyph path={c.icon} />}</span>{c.label}
       </a>)}</div>
       {shelf && <a className="peek" href={productHash(now.key, shelf.item.item_id)} key={now.key}>
         <span className="peek-photo"><img src={largePhoto(shelf.item.image_url!)} alt="" referrerPolicy="no-referrer" /></span>

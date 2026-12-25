@@ -4,5 +4,6 @@ import Gate from './Account'
 import { Backdrop } from './Festive'
 import './style.css'
 import './festive.css'
+import './keys.css'
 
 createRoot(document.getElementById('root')!).render(<React.StrictMode><Backdrop /><Gate /></React.StrictMode>)
