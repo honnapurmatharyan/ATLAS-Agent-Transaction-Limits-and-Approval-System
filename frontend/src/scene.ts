@@ -181,7 +181,7 @@ export function startScene(canvas: HTMLCanvasElement, still: boolean) {
   let mouseX = 0, mouseY = 0, lookX = 0, lookY = 0
   const onMove = (e: PointerEvent) => {
     if (e.pointerType !== 'mouse') return
-    mouseX = e.clientX / window.innerWidth - .5; mouseY = e.clientY / window.innerHeight - .5; hasMouse = true
+    mouseX = e.clientX / canvas.clientWidth - .5; mouseY = e.clientY / canvas.clientHeight - .5; hasMouse = true
     over = digitAt(e); if (over >= 0) root.dataset.year = 'over'; else delete root.dataset.year
   }
 
@@ -195,7 +195,7 @@ export function startScene(canvas: HTMLCanvasElement, still: boolean) {
   function digitAt(e: MouseEvent) {
     const under = e.target as Element
     if (!playable() || !under.matches?.('.hero,.vista,.room,.page,.home,body,html')) return -1
-    const u = (e.clientX / window.innerWidth - .5) * yearFrame![0] + yearFrame![2], v = (e.clientY / window.innerHeight - .5) * yearFrame![1] + yearFrame![3]
+    const u = (e.clientX / canvas.clientWidth - .5) * yearFrame![0] + yearFrame![2], v = (e.clientY / canvas.clientHeight - .5) * yearFrame![1] + yearFrame![3]
     return YEAR[yearKey()].boxes.findIndex(([l, t, r, b]) => u > l - .004 && u < r + .004 && v > t - .02 && v < b + .02)
   }
   function strike(e: MouseEvent) {
@@ -205,7 +205,7 @@ export function startScene(canvas: HTMLCanvasElement, still: boolean) {
     if (gone[i] < .5) { falls.push({ from: [across(middle), upward(t + (b - t) * .06), across(r) - across(middle), upward(t) - upward(b)], age: 0, salt: Math.random() * 500 }); if (falls.length > 8) falls.shift() }
     gone[i] = 1; since[i] = 0; hot[i] = 1
     if (still) { falls.length = 0; hot[i] = .4; draw(); return }
-    push[i] = (e.clientX / window.innerWidth - .5) * yearFrame![0] + yearFrame![2] < middle ? .16 : -.16 // it rocks away from the finger
+    push[i] = (e.clientX / canvas.clientWidth - .5) * yearFrame![0] + yearFrame![2] < middle ? .16 : -.16 // it rocks away from the finger
     if (party < 0 && gone.every(g => g > .5)) party = -.5
   }
   function playYear(passed: number) {
@@ -298,16 +298,23 @@ export function startScene(canvas: HTMLCanvasElement, still: boolean) {
     flakes(''); gl.uniform1f(flakes('time'), time); gl.uniform1f(flakes('scale'), canvas.height / 900); gl.uniform2f(flakes('drift'), -lookX, 0)
     gl.drawArrays(gl.POINTS, 0, COUNT)
   }
+  let detail = 1
   function resize() {
-    const w = window.innerWidth, h = window.innerHeight, ratio = Math.min(window.devicePixelRatio, 1.5, Math.max(.75, Math.sqrt(2_400_000 / (w * h))))
-    canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio)
+    const w = canvas.clientWidth, h = canvas.clientHeight, ratio = Math.min(window.devicePixelRatio, 1.5, Math.max(.75, Math.sqrt(2_400_000 / (w * h)))) * detail, wide = Math.round(w * ratio), high = Math.round(h * ratio)
+    if (!w || (canvas.width === wide && canvas.height === high)) return
+    canvas.width = wide; canvas.height = high
     void load(key(place)); draw()
   }
 
-  let frame = 0, last = performance.now()
+  // On a phone the slow snow needs only 30 pictures a second, which saves the battery. The year moves at full speed. If the phone
+  // still cannot keep up, the scene is drawn with fewer pixels.
+  const touch = window.matchMedia('(pointer: coarse)').matches
+  let frame = 0, last = performance.now(), slow = 0
   function tick(at: number) {
     frame = requestAnimationFrame(tick)
-    if (document.hidden || ((mode === 'page' || mode === 'track') && at - last < 30)) return
+    const calm = mode === 'page' || mode === 'track' || (touch && party < 0 && !falls.length && fade >= 1 && hot.every(h => h < .05))
+    if (document.hidden || at - last < (calm ? 30 : 12)) return
+    if (touch) { slow = at - last > 55 && at - last < 400 ? slow + 1 : Math.max(0, slow - .5); if (slow > 25 && detail > .6) { slow = 0; detail *= .8; resize() } }
     const passed = Math.min(.1, (at - last) / 1000)
     last = at; time += passed; follow(passed); playYear(passed)
     lookX += (mouseX - lookX) * Math.min(1, passed * 1.6); lookY += (mouseY - lookY) * Math.min(1, passed * 1.6)

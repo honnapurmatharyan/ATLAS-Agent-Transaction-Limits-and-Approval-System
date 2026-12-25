@@ -46,7 +46,9 @@ export default function Island({ api, active, home }: { api: string; active: str
     const outside = (e: Event) => { if (!nav.current?.contains(e.target as Node)) setOpen(false) }
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); nav.current?.querySelector('button')?.focus() } }
     document.addEventListener('pointerdown', outside); document.addEventListener('focusin', outside); document.addEventListener('keydown', key)
-    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('focusin', outside); document.removeEventListener('keydown', key) }
+    const turned = () => setOpen(false) // a phone turned sideways
+    window.addEventListener('resize', turned)
+    return () => { window.removeEventListener('resize', turned); document.removeEventListener('pointerdown', outside); document.removeEventListener('focusin', outside); document.removeEventListener('keydown', key) }
   }, [open])
   useEffect(() => () => window.clearTimeout(leaving.current), [])
 

@@ -7,9 +7,9 @@
   box-shadow:inset 0 1px 0 var(--top),inset 0 -1px 1px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,235,220,.05),0 var(--deep) 0 var(--wall),0 calc(var(--deep) + 1px) 2px rgba(0,0,0,.7),0 calc(var(--deep) + 7px) 16px rgba(0,0,0,.42);
   transform:translateY(0);transition:transform .16s cubic-bezier(.2,.9,.3,1.3),box-shadow .16s,filter .2s;user-select:none;-webkit-tap-highlight-color:transparent}
 .button,.button.quiet{border-radius:10px;padding:11px 22px;min-height:44px}
-.button:hover:not(:disabled),.chat-open:hover,.chat-examples button:hover,.icon-button:hover:not(:disabled){
+@media(hover:hover){.button:hover:not(:disabled),.chat-open:hover,.chat-examples button:hover,.icon-button:hover:not(:disabled){
   --glow:.26;transform:translateY(-1px);background:radial-gradient(110px circle at var(--lx,50%) var(--ly,0px),rgba(255,244,226,var(--glow)),transparent 72%),var(--face);
-  box-shadow:inset 0 1px 0 var(--top),inset 0 -1px 1px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,235,220,.05),0 calc(var(--deep) + 1px) 0 var(--wall),0 calc(var(--deep) + 2px) 3px rgba(0,0,0,.7),0 calc(var(--deep) + 12px) 22px rgba(0,0,0,.46)}
+  box-shadow:inset 0 1px 0 var(--top),inset 0 -1px 1px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,235,220,.05),0 calc(var(--deep) + 1px) 0 var(--wall),0 calc(var(--deep) + 2px) 3px rgba(0,0,0,.7),0 calc(var(--deep) + 12px) 22px rgba(0,0,0,.46)}}
 .button:active:not(:disabled),.chat-open:active,.chat-examples button:active,.icon-button:active:not(:disabled){
   --glow:.08;transform:translateY(var(--deep));transition-duration:.05s;filter:brightness(.92);
   box-shadow:inset 0 2px 5px rgba(0,0,0,.5),inset 0 0 0 1px rgba(0,0,0,.2),0 0 0 var(--wall),0 1px 1px rgba(0,0,0,.7),0 2px 5px rgba(0,0,0,.4)}

@@ -26,12 +26,17 @@ export function Backdrop() {
     let scene: ReturnType<typeof startScene> | undefined
     setScene(mode)
     document.addEventListener('pointermove', shine, { passive: true })
-    try {
+    // A phone may take the graphics away while another app is open. The scene starts again when they are back.
+    const lost = (e: Event) => { e.preventDefault(); apply = () => undefined; scene?.stop(); scene = undefined }
+    const start = () => { try {
       scene = startScene(canvas.current!, window.matchMedia('(prefers-reduced-motion: reduce)').matches)
       apply = scene.setMode; apply(mode)
       if (import.meta.env.MODE === 'test') Object.assign(window, { sceneTest: scene }) // left out of the real build
-    } catch { canvas.current?.remove() } // without WebGL the plain dark sky in the CSS stays
-    return () => { document.removeEventListener('pointermove', shine); apply = () => undefined; scene?.stop() }
+    } catch { canvas.current?.remove() } } // without WebGL the plain dark sky in the CSS stays
+    const el = canvas.current!
+    el.addEventListener('webglcontextlost', lost); el.addEventListener('webglcontextrestored', start)
+    start()
+    return () => { el.removeEventListener('webglcontextlost', lost); el.removeEventListener('webglcontextrestored', start); document.removeEventListener('pointermove', shine); apply = () => undefined; scene?.stop() }
   }, [])
   return <div className="scene" aria-hidden="true"><canvas ref={canvas} /></div>
 }
