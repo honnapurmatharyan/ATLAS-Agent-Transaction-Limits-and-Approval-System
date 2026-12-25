@@ -71,8 +71,8 @@ class CartCaptureTests(unittest.TestCase):
 
     def test_captured_item_goes_through_the_normal_gate_and_review(self):
         capture_id = self.client.post("/api/cart/capture", json=SHOE, headers=EXT_HEADERS).json()["capture_id"]
-        service = user_service()
-        mandate = service.create_mandate(MandateCreate(max_total_paise=1_500_000, max_per_transaction_paise=1_500_000,
+        service = user_service(self)
+        mandate = service.create_mandate(MandateCreate(bank_account_id="test-account", max_total_paise=1_500_000, max_per_transaction_paise=1_500_000,
                                                        duration_days=30, approved_sellers=["www.nike.in"]))
         request = dict(mandate_id=mandate.mandate_id, request="Black running shoes", candidate_id=capture_id,
                        confirmed_price_paise=1_179_500, price_checked_by_user=True,

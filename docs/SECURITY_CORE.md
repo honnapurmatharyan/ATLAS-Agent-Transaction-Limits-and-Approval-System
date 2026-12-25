@@ -12,12 +12,12 @@ Create simulated mandate and reserve fake wallet funds
   -> on mandate revocation or expiry, release unused fake reserve
 ```
 
-The agent/catalog layer cannot write directly to the simulated payment ledger. The review endpoint is the only path that creates a simulated debit. Rejected and blocked proposals do not create payment rows. Creating a mandate reserves funds from that user's fake wallet; it does not contact UPI or any bank.
+The agent/catalog layer cannot write directly to the simulated payment ledger. The review endpoint is the only path that creates a simulated debit. Rejected and blocked proposals do not create payment rows. Creating a mandate reserves funds from the demo money of one of the user's bank accounts; it does not contact UPI or any bank.
 
 ## Local records
 
-- `atlas_profile.sqlite3`: encrypted names and phone numbers, and login sessions. `atlas_bank.sqlite3`: pretend bank accounts with made-up numbers. The tables below are in `atlas.sqlite3`, where each mandate and customer wallet belongs to one user id.
-- `wallet_accounts`: one fake customer balance per user and demo merchant balances, with total and reserved balances.
+- `atlas_profile.sqlite3`: encrypted names and phone numbers, and login sessions. `atlas_bank.sqlite3`: demo bank accounts with real bank names and made-up numbers. The tables below are in `atlas.sqlite3`, where each mandate and customer wallet belongs to one bank account of one user id. A mandate is capped at ₹10,000 on a savings account and ₹50,000 on a current account.
+- `wallet_accounts`: one fake balance per bank account, and demo merchant balances, with total and reserved balances.
 - `mandates`: total limit, per-transaction limit, amount spent, remaining reserve, released reserve, seller allowlist, lifecycle status, creation/expiry/revocation timestamps.
 - `proposals`: mandate reference, user request, structured intent snapshot (category, required features, maximum price), selected product, policy result, and reasons.
 - `payments`: one simulated payment per proposal, protected by a unique proposal constraint.

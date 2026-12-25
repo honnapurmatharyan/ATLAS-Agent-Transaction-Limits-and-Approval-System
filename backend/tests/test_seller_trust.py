@@ -57,14 +57,14 @@ class SellerPolicyTests(unittest.TestCase):
         self.db_patch = patch.object(database, "DB_PATH", Path(self.temp_dir.name) / "test.sqlite3")
         self.db_patch.start()
         database.initialize_database()
-        self.service = user_service()
+        self.service = user_service(self)
 
     def tearDown(self):
         self.db_patch.stop()
         self.temp_dir.cleanup()
 
     def mandate(self, sellers, acknowledged=()):
-        return self.service.create_mandate(MandateCreate(
+        return self.service.create_mandate(MandateCreate(bank_account_id="test-account", 
             max_total_paise=500_000, max_per_transaction_paise=300_000, duration_days=30,
             approved_sellers=sellers, acknowledged_unknown_sellers=list(acknowledged)))
 

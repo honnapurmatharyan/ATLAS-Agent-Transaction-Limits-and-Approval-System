@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from .catalog import search_catalog
 from .agent import looks_like_listing_page
+from .bank_store import LIMIT_CAP_PAISE, get_account
 from .categories import canonical_category, infer_category
 from .database import append_audit_event, database, json_dump, json_load
 from .policy import check_proposal
@@ -36,6 +37,7 @@ def infer_category_from_listing(title: str, snippet: str) -> str:
 def mandate_from_row(row) -> Mandate:
     return Mandate(
         mandate_id=row["mandate_id"],
+        bank_account_id=row["bank_account_id"],
         max_total_paise=row["max_total_paise"],
         max_per_transaction_paise=row["max_per_transaction_paise"],
         amount_spent_paise=row["amount_spent_paise"],
@@ -76,6 +78,12 @@ class AtlasService:
         sellers = payload.approved_sellers
         acknowledged = set(payload.acknowledged_unknown_sellers)
         unknown_sellers = []
+        account = get_account(self.user_id, payload.bank_account_id)
+        if account is None:
+            raise KeyError("Bank account not found")
+        kind, cap = account["account_type"], account["limit_cap_paise"]
+        if payload.max_total_paise > cap:
+            raise ValueError(f"The limit on a {kind} account can be at most ₹{cap // 100:,}.")
         for seller in sellers:
             if seller == DEMO_SELLER:
                 continue
@@ -88,15 +96,20 @@ class AtlasService:
                 unknown_sellers.append(seller)
         with database() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            self._expire_due_mandates(conn)
+            if conn.execute("SELECT 1 FROM mandates WHERE bank_account_id=? AND status='active'", (payload.bank_account_id,)).fetchone():
+                conn.rollback()
+                raise ValueError("This bank account already has a spending limit. Remove it first.")
             conn.execute(
                 """INSERT INTO mandates
-                (mandate_id,max_total_paise,max_per_transaction_paise,amount_spent_paise,reserve_remaining_paise,released_paise,approved_sellers_json,status,created_at,expires_at,user_id)
-                VALUES (?,?,?,0,?,0,?,'active',?,?,?)""",
+                (mandate_id,max_total_paise,max_per_transaction_paise,amount_spent_paise,reserve_remaining_paise,released_paise,approved_sellers_json,status,created_at,expires_at,user_id,bank_account_id)
+                VALUES (?,?,?,0,?,0,?,'active',?,?,?,?)""",
                 (mandate_id, payload.max_total_paise, payload.max_per_transaction_paise,
-                 payload.max_total_paise, json_dump(sellers), created.isoformat(), expires.isoformat(), self.user_id),
+                 payload.max_total_paise, json_dump(sellers), created.isoformat(), expires.isoformat(), self.user_id, payload.bank_account_id),
             )
             self.payment_rail.reserve(conn, mandate_id, payload.max_total_paise, created.isoformat())
             self._event(conn, "mandate_created", mandate_id, None, "active", {
+                "bank_account_id": payload.bank_account_id,
                 "max_total_paise": payload.max_total_paise,
                 "max_per_transaction_paise": payload.max_per_transaction_paise,
                 "reserve_remaining_paise": payload.max_total_paise,
@@ -142,6 +155,19 @@ class AtlasService:
                 self._event(conn, "mandate_revoked", mandate_id, None, "revoked", {"released_paise": reserve})
             conn.commit()
         return self.get_mandate(mandate_id)
+
+    def close_bank_account(self, bank_account_id: str) -> None:
+        """Remove the account's spending limit, so nothing can be paid from it any more."""
+        for mandate in self.list_mandates():
+            if mandate.bank_account_id == bank_account_id and mandate.status == MandateStatus.ACTIVE:
+                self.revoke_mandate(mandate.mandate_id)
+
+    def _account_reasons(self, mandate) -> list[str]:
+        """The bank account must still exist and the limit must fit its type, checked again at every decision."""
+        account = get_account(self.user_id, mandate["bank_account_id"])
+        if account is None:
+            return ["BANK_ACCOUNT_REMOVED"]
+        return ["LIMIT_ABOVE_ACCOUNT_CAP"] if mandate["max_total_paise"] > LIMIT_CAP_PAISE[account["account_type"]] else []
 
     def create_proposal(self, payload: PurchaseRequest) -> ReviewProposal:
         created = now_utc()
@@ -249,6 +275,10 @@ class AtlasService:
                 remaining_reserve,
                 json_load(mandate["approved_sellers_json"]),
             )
+            account_reasons = self._account_reasons(mandate)
+            if account_reasons:
+                reasons = account_reasons + (reasons if status == DecisionStatus.BLOCKED else [])
+                status = DecisionStatus.BLOCKED
             conn.execute(
                 """INSERT INTO proposals
                 (proposal_id,mandate_id,request_text,budget_paise,intent_json,product_json,policy_status,reason_codes_json,created_at)
@@ -271,7 +301,7 @@ class AtlasService:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 """SELECT p.*,m.status AS mandate_status,m.max_total_paise,m.max_per_transaction_paise,m.amount_spent_paise,
-                m.reserve_remaining_paise,m.released_paise,m.approved_sellers_json,m.expires_at FROM proposals p JOIN mandates m ON m.mandate_id=p.mandate_id
+                m.reserve_remaining_paise,m.released_paise,m.approved_sellers_json,m.expires_at,m.bank_account_id FROM proposals p JOIN mandates m ON m.mandate_id=p.mandate_id
                 WHERE p.proposal_id=? AND m.user_id=?""",
                 (proposal_id, self.user_id),
             ).fetchone()
@@ -282,7 +312,7 @@ class AtlasService:
             # Re-read after expiry processing and check all authorization facts at decision time.
             row = conn.execute(
                 """SELECT p.*,m.status AS mandate_status,m.max_total_paise,m.max_per_transaction_paise,m.amount_spent_paise,
-                m.reserve_remaining_paise,m.released_paise,m.approved_sellers_json,m.expires_at FROM proposals p JOIN mandates m ON m.mandate_id=p.mandate_id
+                m.reserve_remaining_paise,m.released_paise,m.approved_sellers_json,m.expires_at,m.bank_account_id FROM proposals p JOIN mandates m ON m.mandate_id=p.mandate_id
                 WHERE p.proposal_id=? AND m.user_id=?""",
                 (proposal_id, self.user_id),
             ).fetchone()
@@ -300,7 +330,7 @@ class AtlasService:
             expiry = datetime.fromisoformat(row["expires_at"])
             now = now_utc()
             sellers = json_load(row["approved_sellers_json"])
-            reasons: list[str] = []
+            reasons: list[str] = self._account_reasons(row)
             if product.source_candidate_id:
                 candidate = conn.execute(
                     "SELECT url,source_domain,expires_at,inspection_json,inspected_at FROM search_candidates WHERE candidate_id=?",

@@ -15,8 +15,9 @@ class IntentBindingTests(unittest.TestCase):
         self.db_patch = patch.object(database, "DB_PATH", Path(self.temp_dir.name) / "test.sqlite3")
         self.db_patch.start()
         database.initialize_database()
-        self.service = user_service()
+        self.service = user_service(self)
         self.mandate = self.service.create_mandate(MandateCreate(
+            bank_account_id="test-account",
             max_total_paise=500_000,
             max_per_transaction_paise=300_000,
             duration_days=30,
@@ -198,25 +199,25 @@ class IntentBindingTests(unittest.TestCase):
             customer = conn.execute("SELECT reserved_paise FROM wallet_accounts WHERE account_id='demo-customer'").fetchone()
         self.assertEqual(customer["reserved_paise"], 0)
 
-    def test_fake_wallet_refuses_reserving_more_than_available(self):
-        self.service.create_mandate(MandateCreate(max_total_paise=1_000_000, max_per_transaction_paise=1_000_000, duration_days=30))
+    def limit(self, rupees):
+        return self.service.create_mandate(MandateCreate(bank_account_id="test-account", max_total_paise=rupees * 100,
+                                                         max_per_transaction_paise=rupees * 100, duration_days=30))
+
+    def test_an_account_has_one_active_limit_at_a_time(self):
+        with self.assertRaisesRegex(ValueError, "already has a spending limit"):
+            self.limit(1_000)
+        self.service.revoke_mandate(self.mandate.mandate_id)
+        self.assertEqual(self.limit(1_000).status, "active")
+
+    def test_fake_money_refuses_reserving_more_than_available(self):
+        self.service.revoke_mandate(self.mandate.mandate_id)
         with self.assertRaisesRegex(ValueError, "INSUFFICIENT_SIMULATED_BALANCE"):
-            self.service.create_mandate(MandateCreate(max_total_paise=600_000, max_per_transaction_paise=600_000, duration_days=30))
+            self.limit(20_001)
+        self.assertEqual(self.limit(20_000).reserve_remaining_paise, 2_000_000)
         with database.database() as conn:
             customer = conn.execute("SELECT balance_paise,reserved_paise FROM wallet_accounts WHERE account_id='demo-customer'").fetchone()
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM mandates").fetchone()[0], 2)
-        self.assertEqual(customer["reserved_paise"], 1_500_000)
-
-    def test_mandate_can_cover_full_twenty_thousand_rupee_demo_wallet_only(self):
-        self.assertEqual(MandateCreate(
-            max_total_paise=2_000_000, max_per_transaction_paise=2_000_000, duration_days=30,
-        ).max_total_paise, 2_000_000)
-        mandate = self.service.create_mandate(MandateCreate(
-            max_total_paise=1_500_000, max_per_transaction_paise=1_500_000, duration_days=30,
-        ))
-        self.assertEqual(mandate.reserve_remaining_paise, 1_500_000)
-        with self.assertRaises(ValueError):
-            MandateCreate(max_total_paise=2_000_001, max_per_transaction_paise=2_000_000, duration_days=30)
+        self.assertEqual(customer["reserved_paise"], 2_000_000)
 
     def test_demo_proposal_only_offers_an_item_of_the_requested_category(self):
         # The request text says backpack, but the binding intent says headphones: the demo

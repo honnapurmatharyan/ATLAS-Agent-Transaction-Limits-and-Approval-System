@@ -1,14 +1,13 @@
 // Logging in, the first bank account, and the profile page. Nothing of ATLAS is shown before login.
-import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react'
+import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 import App from './App'
 
-type BankAccount = { account_id: string; bank_name: string; account_type: 'savings' | 'current'; account_number: string; ifsc: string }
+export type BankAccount = { account_id: string; bank_name: string; account_type: 'savings' | 'current'; account_number: string; ifsc: string; limit_cap_paise: number }
 export type Me = { full_name: string; phone: string; created_at: string; bank_accounts: BankAccount[] }
 export type Account = { me: Me; reload: () => Promise<void>; logOut: () => Promise<void> }
 
 const API = '/api'
-// Invented banks. Must match backend/atlas/bank_store.py BANKS.
-const BANKS = ['Banyan Demo Bank', 'Lotus Demo Bank', 'Monsoon Demo Bank', 'Peacock Demo Bank']
+type Bank = { name: string; group: string; also: string }
 const NOT_RUNNING = 'ATLAS is not running. Start it, then try again.'
 
 /** Sends a request and returns its answer, or throws an error whose message can be shown as it is. */
@@ -90,8 +89,31 @@ function Login({ onIn }: { onIn: (me: Me) => void }) {
   </Room>
 }
 
+/** A long list of real bank names to search. Only the name is used; the account itself is made up. */
+function BankPicker({ value, onChange }: { value: string; onChange: (name: string) => void }) {
+  const [banks, setBanks] = useState<Bank[]>([])
+  const [text, setText] = useState('')
+  const [error, setError] = useState('')
+  useEffect(() => { send<Bank[]>('GET', '/banks').then(setBanks).catch(e => setError(e.message)) }, [])
+  const groups = useMemo(() => {
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean)
+    const found = new Map<string, Bank[]>()
+    for (const bank of banks) {
+      const known = `${bank.name} ${bank.also} ${bank.group}`.toLowerCase()
+      if (words.every(w => known.includes(w))) found.set(bank.group, [...(found.get(bank.group) ?? []), bank])
+    }
+    return [...found]
+  }, [banks, text])
+  return <fieldset className="bank-picker"><legend>Bank{value && <b>{value}</b>}</legend>
+    <input type="search" aria-label="Search banks" placeholder="Search, for example SBI" value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }} />
+    <div className="bank-list">{groups.map(([group, list]) => <div key={group}><p>{group}</p>{list.map(b => <label key={b.name}><input type="radio" name="bank" checked={value === b.name} onChange={() => onChange(b.name)} />{b.name}</label>)}</div>)}
+      {banks.length > 0 && !groups.length && <p>No bank matches “{text}”.</p>}
+      {error && <p className="warning" role="alert">{error}</p>}</div>
+  </fieldset>
+}
+
 function BankForm({ holder, onAdded, onCancel }: { holder: string; onAdded: () => Promise<void>; onCancel?: () => void }) {
-  const [bank, setBank] = useState(BANKS[0])
+  const [bank, setBank] = useState('')
   const [type, setType] = useState('savings')
   const { busy, error, run } = useSend()
   function submit(event: FormEvent) {
@@ -99,24 +121,32 @@ function BankForm({ holder, onAdded, onCancel }: { holder: string; onAdded: () =
     run(async () => { await send('POST', '/bank-accounts', { bank_name: bank, account_type: type }); await onAdded() })
   }
   return <form className="fields bank-form" onSubmit={submit}>
-    <fieldset><legend>Bank</legend><div className="choices">{BANKS.map(b => <label key={b}><input type="radio" name="bank" checked={bank === b} onChange={() => setBank(b)} />{b}</label>)}</div></fieldset>
-    <fieldset><legend>Account type</legend><div className="choices">{['savings', 'current'].map(t => <label key={t}><input type="radio" name="type" checked={type === t} onChange={() => setType(t)} />{t === 'savings' ? 'Savings' : 'Current'}</label>)}</div></fieldset>
+    <BankPicker value={bank} onChange={setBank} />
+    <fieldset><legend>Account type</legend><div className="choices">{[['savings', 'Savings', '₹10,000'], ['current', 'Current', '₹50,000']].map(([key, label, most]) => <label key={key}><input type="radio" name="type" checked={type === key} onChange={() => setType(key)} /><span>{label}<small>Limit up to {most}</small></span></label>)}</div></fieldset>
     <dl className="made-up"><div><dt>Account holder</dt><dd>{holder}</dd></div><div><dt>Account number and IFSC</dt><dd>Made up by ATLAS</dd></div></dl>
     {error && <p className="warning" role="alert">{error}</p>}
-    <div className="chat-row"><button className="button" type="submit" disabled={busy}>{busy ? 'Adding…' : 'Add account'}</button>{onCancel && <button className="link" type="button" onClick={onCancel}>Cancel</button>}</div>
+    <div className="chat-row"><button className="button" type="submit" disabled={busy || !bank}>{busy ? 'Adding…' : 'Add account'}</button>{onCancel && <button className="link" type="button" onClick={onCancel}>Cancel</button>}</div>
   </form>
+}
+
+export const accountLabel = (account: BankAccount) => `${account.bank_name} ··${account.account_number.slice(-4)}`
+
+/** Which bank account to pay from. Each has its own demo money and spending limit. */
+export function PayFrom({ accounts, value, onChange }: { accounts: BankAccount[]; value: string; onChange: (id: string) => void }) {
+  return <label className="pay-from">Pay from <select value={value} onChange={e => onChange(e.target.value)}>{accounts.map(a => <option key={a.account_id} value={a.account_id}>{accountLabel(a)}, {a.account_type}</option>)}</select></label>
 }
 
 function BankCard({ account, holder, onRemove }: { account: BankAccount; holder: string; onRemove?: () => void }) {
   return <li className="bank-card">
-    <div><b>{account.bank_name}</b><span>{account.account_type === 'savings' ? 'Savings' : 'Current'}</span></div>
+    <div><b>{account.bank_name}</b><span>Demo {account.account_type}</span></div>
     <strong>{account.account_number.replace(/(.{4})(?=.)/g, '$1 ')}</strong>
     <div><span>{holder}</span><span>IFSC {account.ifsc}</span></div>
+    <span>Spending limit up to ₹{(account.limit_cap_paise / 100).toLocaleString('en-IN')}</span>
     {onRemove && <button className="link" type="button" aria-label={`Remove ${account.bank_name} account ending ${account.account_number.slice(-4)}`} onClick={onRemove}>Remove</button>}
   </li>
 }
 
-const PRETEND = 'Pretend accounts only. Never enter real bank details in ATLAS.'
+const PRETEND = 'Demo accounts with made-up numbers, not linked to any bank. Never enter real bank details in ATLAS.'
 
 function FirstBank({ me, reload, logOut, onDone }: Account & { onDone: () => void }) {
   const [adding, setAdding] = useState(me.bank_accounts.length === 0)
@@ -152,9 +182,9 @@ export function ProfilePage({ me, reload, logOut }: Account) {
       <div className="chat-row">{name === null && <button className="link" type="button" onClick={() => setName(me.full_name)}>Change name</button>}<button className="link" type="button" onClick={logOut}>Log out</button></div>
     </div>
     <h2>Bank accounts</h2>
-    <p className="note">{PRETEND} Payments use your demo wallet.</p>
+    <p className="note">{PRETEND}</p>
     <ul className="bank-cards">{me.bank_accounts.map(a => <BankCard key={a.account_id} account={a} holder={me.full_name}
-      onRemove={me.bank_accounts.length > 1 ? () => run(async () => { await send('DELETE', `/bank-accounts/${a.account_id}`); await reload() }) : undefined} />)}</ul>
+      onRemove={me.bank_accounts.length > 1 ? () => window.confirm(`Remove ${accountLabel(a)}? Its demo money and spending limit go with it.`) && run(async () => { await send('DELETE', `/bank-accounts/${a.account_id}`); await reload() }) : undefined} />)}</ul>
     {error && <p className="warning" role="alert">{error}</p>}
     {adding ? <BankForm holder={me.full_name} onAdded={async () => { await reload(); setAdding(false) }} onCancel={() => setAdding(false)} />
       : <button className="button" type="button" onClick={() => setAdding(true)}>Add a bank account</button>}

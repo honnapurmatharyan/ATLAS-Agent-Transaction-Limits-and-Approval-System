@@ -1,8 +1,9 @@
-"""Pretend bank accounts, in their own database (atlas_bank.sqlite3).
+"""Demo bank accounts, in their own database (atlas_bank.sqlite3).
 
-ATLAS invents every account number and IFSC, and nothing here accepts one from the user, so a real
-bank account cannot be stored. The account holder's name stays in the profile database; this one
-knows a user only by a random id. Payments do not use these accounts: they use the demo wallet.
+An account carries a real bank's name as a label, but ATLAS invents its number and IFSC and nothing here
+accepts one from the user, so a real bank account cannot be stored. The account holder's name stays in
+the profile database; this one knows a user only by a random id. Each account's demo money is in
+atlas.sqlite3 with the payments (payment_rail.py), so a payment is still one transaction.
 """
 from __future__ import annotations
 
@@ -17,14 +18,13 @@ from .database import DATA_DIR
 BANK_DB_PATH = DATA_DIR / "atlas_bank.sqlite3"
 MAX_ACCOUNTS = 10
 
-# Invented banks. "DEMO" is not a real bank code, so no IFSC here points at a real branch.
-# Names must match frontend/src/Account.tsx BANKS.
-BANKS = {
-    "Banyan Demo Bank": "DEMO0000101",
-    "Lotus Demo Bank": "DEMO0000202",
-    "Monsoon Demo Bank": "DEMO0000303",
-    "Peacock Demo Bank": "DEMO0000404",
-}
+# The most a spending limit on each type of account can be, and the demo money a new account starts with.
+LIMIT_CAP_PAISE = {"savings": 1_000_000, "current": 5_000_000}
+OPENING_BALANCE_PAISE = {"savings": 2_000_000, "current": 10_000_000}
+
+# The first version used invented bank names.
+_RENAMED = {"Banyan Demo Bank": "State Bank of India", "Lotus Demo Bank": "HDFC Bank",
+            "Monsoon Demo Bank": "ICICI Bank", "Peacock Demo Bank": "Citibank"}
 
 
 @contextmanager
@@ -52,19 +52,24 @@ def initialize_bank_store() -> None:
         );
         CREATE INDEX IF NOT EXISTS idx_bank_user ON bank_accounts(user_id, created_at);
         """)
+        conn.executemany("UPDATE bank_accounts SET bank_name=? WHERE bank_name=?", [(new, old) for old, new in _RENAMED.items()])
 
 
 def list_accounts(user_id: str) -> list[dict]:
     with _connect() as conn:
         rows = conn.execute("SELECT account_id,bank_name,account_type,account_number,ifsc,created_at "
                             "FROM bank_accounts WHERE user_id=? ORDER BY created_at", (user_id,)).fetchall()
-    return [dict(row) for row in rows]
+    return [{**dict(row), "limit_cap_paise": LIMIT_CAP_PAISE[row["account_type"]]} for row in rows]
+
+
+def get_account(user_id: str, account_id: str | None) -> dict | None:
+    return next((a for a in list_accounts(user_id) if a["account_id"] == account_id), None)
 
 
 def add_account(user_id: str, bank_name: str, account_type: str) -> dict:
     account = {
         "account_id": str(uuid4()), "bank_name": bank_name, "account_type": account_type,
-        "account_number": f"0000{secrets.randbelow(10**8):08d}", "ifsc": BANKS[bank_name],
+        "account_number": f"0000{secrets.randbelow(10**8):08d}", "ifsc": f"DEMO0{secrets.randbelow(10**6):06d}",  # "DEMO" is not a real bank code
         "created_at": datetime.now(UTC).isoformat(),
     }
     with _connect() as conn:
@@ -73,7 +78,7 @@ def add_account(user_id: str, bank_name: str, account_type: str) -> dict:
             raise ValueError(f"You can add up to {MAX_ACCOUNTS} bank accounts.")
         conn.execute("""INSERT INTO bank_accounts(user_id,account_id,bank_name,account_type,account_number,ifsc,created_at)
                         VALUES(?,?,?,?,?,?,?)""", (user_id, *account.values()))
-    return account
+    return {**account, "limit_cap_paise": LIMIT_CAP_PAISE[account_type]}
 
 
 def remove_account(user_id: str, account_id: str) -> bool:

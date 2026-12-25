@@ -8,11 +8,12 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
-from .bank_store import add_account, initialize_bank_store, list_accounts, remove_account
+from .bank_store import add_account, get_account, initialize_bank_store, list_accounts, remove_account
+from .banks import BANKS
 from .database import append_audit_event, database, initialize_database, json_dump, json_load, verify_audit_chain
 from .schemas import ImageAnalysis, LedgerEntry, Mandate, MandateCreate, ProductInspection, ProductSearchRequest, PurchaseRequest, PurchaseResult, ReviewAction, ReviewProposal, WalletSnapshot
 from .ranking import rank_candidates
-from .payment_rail import open_wallet
+from .payment_rail import open_wallets
 from .service import AtlasService
 from .web_search import search_products
 from .vision import VisionConfigurationError, VisionProviderError, analyze_reference_image
@@ -85,7 +86,9 @@ def profile_store_unavailable(_: Request, exc: ProfileStoreError) -> JSONRespons
 
 
 def _me(user_id: str) -> dict:
-    return {**read_profile(user_id), "bank_accounts": list_accounts(user_id)}
+    accounts = list_accounts(user_id)
+    open_wallets(user_id, accounts)  # also finishes an account whose creation was interrupted
+    return {**read_profile(user_id), "bank_accounts": accounts}
 
 
 def _account_event(event_type: str, user_id: str, decision: str, **details: str) -> None:
@@ -102,7 +105,7 @@ def login(payload: SignIn, response: Response) -> dict:
     except NameMismatchError as exc:
         _account_event("sign_in_denied", exc.user_id, "denied", reason_code="NAME_MISMATCH")
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    open_wallet(user_id)
+    open_wallets(user_id, list_accounts(user_id))
     _account_event("profile_created" if created else "signed_in", user_id, "allowed")
     response.set_cookie(SESSION_COOKIE, start_session(user_id), max_age=int(SESSION_LIFETIME.total_seconds()),
                         httponly=True, samesite="strict")
@@ -127,21 +130,31 @@ def rename_me(payload: ProfileName, user_id: str = Depends(require_login)) -> di
     return _me(user_id)
 
 
+@app.get("/api/banks")
+def list_banks() -> list[dict[str, str]]:
+    """Bank names a demo account can carry."""
+    return BANKS
+
+
 @app.post("/api/bank-accounts", response_model=BankAccount)
 def add_bank_account(payload: BankAccountCreate, user_id: str = Depends(require_login)) -> dict:
-    """Add a pretend bank account. ATLAS makes up its number; none can be sent."""
+    """Add a demo bank account with its own demo money. ATLAS makes up its number; none can be sent."""
     try:
         account = add_account(user_id, payload.bank_name, payload.account_type)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    open_wallets(user_id, list_accounts(user_id))
     _account_event("bank_account_added", user_id, "added", account_id=account["account_id"])
     return account
 
 
 @app.delete("/api/bank-accounts/{account_id}")
 def remove_bank_account(account_id: str, user_id: str = Depends(require_login)) -> dict[str, str]:
-    if not remove_account(user_id, account_id):
+    """Remove an account and its spending limit. Past payments stay in the ledger."""
+    if get_account(user_id, account_id) is None:
         raise HTTPException(status_code=404, detail="Bank account not found")
+    AtlasService(user_id).close_bank_account(account_id)
+    remove_account(user_id, account_id)
     _account_event("bank_account_removed", user_id, "removed", account_id=account_id)
     return {"status": "removed"}
 
@@ -330,6 +343,8 @@ def inspect_candidate(candidate_id: str) -> ProductInspection:
 def create_mandate(payload: MandateCreate, service: AtlasService = Depends(user_service)) -> Mandate:
     try:
         return service.create_mandate(payload)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -379,7 +394,9 @@ def verify_audit() -> dict:
 
 @app.get("/api/wallet", response_model=list[WalletSnapshot])
 def wallet_snapshot(service: AtlasService = Depends(user_service)) -> list[dict]:
-    return service.wallet_snapshot()
+    """The demo money in each of the user's bank accounts."""
+    current = {a["account_id"] for a in list_accounts(service.user_id)}
+    return [w for w in service.wallet_snapshot() if w["bank_account_id"] in current]
 
 
 @app.get("/api/wallet/ledger", response_model=list[LedgerEntry])

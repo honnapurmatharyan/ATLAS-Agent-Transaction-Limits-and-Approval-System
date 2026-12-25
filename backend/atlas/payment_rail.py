@@ -3,38 +3,49 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from .bank_store import OPENING_BALANCE_PAISE
+
 FIRST_WALLET_ID = "demo-customer"  # seeded by database.py; the first user to sign in owns it
-WALLET_PAISE = 2_000_000
 
 
-def open_wallet(user_id: str) -> None:
-    """Make sure this user has a wallet. Safe to call on every sign-in.
+def open_wallets(user_id: str, accounts: list[dict]) -> None:
+    """Give each of this user's bank accounts its demo money. Safe to call at any time.
 
-    The first user takes over the wallet, limits and payments from before logins existed.
-    Everyone after that starts with a new demo wallet.
+    The first user takes over the wallet, limits and payments from before logins existed, and a wallet
+    from before accounts held money becomes the balance of its owner's first savings account.
     """
     from .database import database
 
     with database() as conn:
+        opened = {row[0] for row in conn.execute("SELECT bank_account_id FROM wallet_accounts WHERE user_id=?", (user_id,))}
+        if opened and all(a["account_id"] in opened for a in accounts):
+            return
         conn.execute("BEGIN IMMEDIATE")
-        if conn.execute("SELECT 1 FROM wallet_accounts WHERE user_id=?", (user_id,)).fetchone() is None:
-            taken_over = conn.execute("UPDATE wallet_accounts SET user_id=? WHERE account_id=? AND user_id IS NULL",
-                                      (user_id, FIRST_WALLET_ID)).rowcount
-            if taken_over:
-                conn.execute("UPDATE mandates SET user_id=? WHERE user_id IS NULL", (user_id,))
-            else:
-                account_id, now = f"customer:{user_id}", datetime.now(UTC).isoformat()
-                conn.execute(
-                    "INSERT INTO wallet_accounts(account_id,owner_name,account_type,balance_paise,reserved_paise,created_at,user_id) VALUES (?,'ATLAS Demo Customer','customer',?,0,?,?)",
-                    (account_id, WALLET_PAISE, now, user_id))
-                SimulatedUPIRail._ledger(conn, "sim-genesis", account_id, "SIMULATED_INITIAL_CREDIT", WALLET_PAISE, WALLET_PAISE, 0, now)
+        if conn.execute("UPDATE wallet_accounts SET user_id=? WHERE account_id=? AND user_id IS NULL", (user_id, FIRST_WALLET_ID)).rowcount:
+            conn.execute("UPDATE mandates SET user_id=? WHERE user_id IS NULL", (user_id,))
+        for account in sorted(accounts, key=lambda a: (a["account_type"] != "savings", a["created_at"])):
+            bank_id = account["account_id"]
+            if conn.execute("SELECT 1 FROM wallet_accounts WHERE bank_account_id=?", (bank_id,)).fetchone():
+                continue
+            old = conn.execute("SELECT account_id FROM wallet_accounts WHERE user_id=? AND bank_account_id IS NULL", (user_id,)).fetchone()
+            if old and account["account_type"] == "savings":
+                conn.execute("UPDATE wallet_accounts SET bank_account_id=? WHERE account_id=?", (bank_id, old["account_id"]))
+                conn.execute("UPDATE mandates SET bank_account_id=? WHERE user_id=? AND bank_account_id IS NULL", (bank_id, user_id))
+                continue
+            amount, now = OPENING_BALANCE_PAISE[account["account_type"]], datetime.now(UTC).isoformat()
+            conn.execute(
+                "INSERT INTO wallet_accounts(account_id,owner_name,account_type,balance_paise,reserved_paise,created_at,user_id,bank_account_id) VALUES (?,'ATLAS Demo Customer','customer',?,0,?,?,?)",
+                (f"bank:{bank_id}", amount, now, user_id, bank_id))
+            SimulatedUPIRail._ledger(conn, "sim-genesis", f"bank:{bank_id}", "SIMULATED_INITIAL_CREDIT", amount, amount, 0, now)
         conn.commit()
 
 
 def _customer(conn, mandate_id: str):
-    """The wallet of the user who owns this mandate. Money can only ever move in that wallet."""
+    """The demo money of the bank account this mandate is for. A payment can only ever debit that account.
+    IS also matches a mandate and wallet from before users or bank accounts existed."""
     account = conn.execute(
-        "SELECT w.* FROM wallet_accounts w JOIN mandates m ON m.user_id=w.user_id WHERE m.mandate_id=?", (mandate_id,)).fetchone()
+        """SELECT w.* FROM wallet_accounts w JOIN mandates m ON m.user_id IS w.user_id AND m.bank_account_id IS w.bank_account_id
+        WHERE m.mandate_id=? AND w.account_type='customer'""", (mandate_id,)).fetchone()
     if account is None:
         raise RuntimeError("Simulated customer wallet is not initialized")
     return account
@@ -87,9 +98,10 @@ class SimulatedUPIRail:
         from .database import database
 
         with database() as conn:
-            rows = conn.execute("SELECT * FROM wallet_accounts WHERE user_id=?", (user_id,)).fetchall()
+            rows = conn.execute("SELECT * FROM wallet_accounts WHERE user_id=? AND bank_account_id IS NOT NULL", (user_id,)).fetchall()
         return [{
             "account_id": row["account_id"],
+            "bank_account_id": row["bank_account_id"],
             "owner_name": row["owner_name"],
             "balance_paise": row["balance_paise"],
             "reserved_paise": row["reserved_paise"],

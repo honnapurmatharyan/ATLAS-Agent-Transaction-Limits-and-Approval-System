@@ -15,8 +15,8 @@ class AuditChainTests(unittest.TestCase):
         self.db_patch = patch.object(database, "DB_PATH", Path(self.temp_dir.name) / "test.sqlite3")
         self.db_patch.start()
         database.initialize_database()
-        service = user_service()
-        mandate = service.create_mandate(MandateCreate(max_total_paise=500_000, max_per_transaction_paise=500_000,
+        service = user_service(self)
+        mandate = service.create_mandate(MandateCreate(bank_account_id="test-account", max_total_paise=500_000, max_per_transaction_paise=500_000,
                                                        duration_days=30))
         service.revoke_mandate(mandate.mandate_id)
 

@@ -249,9 +249,14 @@ def initialize_database() -> None:
         for table in ("mandates", "wallet_accounts"):
             if "user_id" not in {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN user_id TEXT")
-        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_user ON wallet_accounts(user_id)")
+        # Later each bank account got its own demo money and limit (payment_rail.open_wallets links old rows).
+        for table in ("mandates", "wallet_accounts"):
+            if "bank_account_id" not in {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN bank_account_id TEXT")
+        conn.execute("DROP INDEX IF EXISTS idx_wallet_user")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_bank_account ON wallet_accounts(bank_account_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_mandates_user ON mandates(user_id, created_at)")
-        conn.execute("PRAGMA user_version = 8")
+        conn.execute("PRAGMA user_version = 9")
         seed_time = datetime.now(UTC).isoformat()
         inserted = conn.execute(
             "INSERT OR IGNORE INTO wallet_accounts(account_id,owner_name,account_type,balance_paise,reserved_paise,created_at) VALUES ('demo-customer','ATLAS Demo Customer','customer',2000000,0,?)",

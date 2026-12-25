@@ -2,14 +2,14 @@ import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 're
 import { type AddToCart, CategoryBar, CategoryGrid, CategoryPage, ProductPage, tidy, useRoute } from './Browse'
 import AtlasPay, { type AtlasPayView, type MandateDraft } from './AtlasPay'
 import Chat from './Chat'
-import { type Account, ProfilePage } from './Account'
+import { type Account, PayFrom, ProfilePage, accountLabel } from './Account'
 import Hero from './Hero'
 
 type Product = { product_id: string; name: string; category: string; seller: string; price_paise: number; source_candidate_id?: string | null; source_url?: string | null; allowlisted_site?: string | null; selected_options?: string | null; simulation_only?: boolean }
 type Proposal = { proposal_id: string; mandate_id: string; product: Product; policy_status: string; reason_codes: string[] }
-type Mandate = { mandate_id: string; max_total_paise: number; max_per_transaction_paise: number; amount_spent_paise: number; reserve_remaining_paise: number; released_paise: number; approved_sellers: string[]; status: string; expires_at: string }
+type Mandate = { mandate_id: string; bank_account_id: string | null; max_total_paise: number; max_per_transaction_paise: number; amount_spent_paise: number; reserve_remaining_paise: number; released_paise: number; approved_sellers: string[]; status: string; expires_at: string }
 type Result = { status: string; message: string; simulated_transaction_id?: string }
-type WalletAccount = { account_id: string; owner_name: string; balance_paise: number; reserved_paise: number; available_paise: number; account_type: string }
+type WalletAccount = { account_id: string; bank_account_id: string; owner_name: string; balance_paise: number; reserved_paise: number; available_paise: number; account_type: string }
 type LedgerEntry = { entry_id: string; reference_id: string; account_id: string; owner_name: string; entry_type: string; amount_paise: number; balance_delta_paise: number; reserved_delta_paise: number; created_at: string }
 export type SearchCandidate = { capture_source?: 'extension' | 'browse'; page_price_paise?: number | null; page_options?: string | null; candidate_id: string; title: string; url: string; rank_score: number; category_match: boolean; indicative_price_paise?: number | null; allowlisted_site: string; agent_reason?: string; seller_trust?: 'trusted' | 'unknown' }
 /** What the user asked for. The backend checks the chosen product against it. */
@@ -20,7 +20,7 @@ type Purchase = { item: SearchCandidate; need: Need; details?: { price_paise?: n
 
 // Always the same origin, so the login cookie is sent. The Vite dev server passes /api on to the backend.
 const API = '/api'
-const WALLET_RUPEES = 20000 // the demo wallet's full balance, used when no budget is stated
+const MOST_RUPEES = 50000 // the highest limit any account can have, so with no stated budget the limit decides
 const LIMIT_DAYS = 30
 // Must match backend/atlas/categories.py CATEGORIES.
 const CATEGORY_OPTIONS: [string, string][] = [
@@ -30,7 +30,7 @@ const CATEGORY_OPTIONS: [string, string][] = [
 ]
 // The stores ATLAS browses (backend/atlas/browse.py). A new limit covers them; the user sees the list before approving.
 const STORE_HOSTS = ['flipkart.com', 'reliancedigital.in', 'jiomart.com', 'tatacliq.com', 'amazon.in', 'myntra.com', 'ajio.com', 'gonoise.com'].flatMap(host => [`www.${host}`, host])
-const NO_NEED: Need = { request: '', category: 'other', features: [], budget_rupees: WALLET_RUPEES }
+const NO_NEED: Need = { request: '', category: 'other', features: [], budget_rupees: MOST_RUPEES }
 const inr = (paise: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 }).format(paise / 100)
 const grouped = (digits: string) => digits && Number(digits).toLocaleString('en-IN')
 const hostOf = (url: string) => new URL(url).hostname.toLowerCase()
@@ -39,7 +39,8 @@ export default function App({ account }: { account: Account }) {
   const [need, setNeed] = useState<Need>(NO_NEED)
   const [typedTotal, setTotal] = useState<string | null>(null)
   const [typedPerItem, setPerItem] = useState<string | null>(null)
-  const [mandate, setMandate] = useState<Mandate | null>(null)
+  const [mandates, setMandates] = useState<Mandate[]>([])
+  const [payFromId, setPayFromId] = useState(() => localStorage.getItem('atlas-pay-from'))
   const [wallet, setWallet] = useState<WalletAccount[]>([])
   const [ledger, setLedger] = useState<LedgerEntry[]>([])
   const [chosen, setChosen] = useState<SearchCandidate | null>(null)
@@ -58,11 +59,15 @@ export default function App({ account }: { account: Account }) {
   const goToCheckout = useRef(false)
   const pending = useRef<Purchase | null>(null)
   const route = useRoute()
-  const customer = wallet.find(a => a.account_type === 'customer')
-  const active = mandate?.status === 'active' ? mandate : null
+  // Each bank account has its own demo money and its own limit. Everything below is about the one chosen to pay from.
+  const banks = account.me.bank_accounts
+  const payFrom = banks.find(b => b.account_id === payFromId) ?? banks[0]
+  const customer = wallet.find(a => a.bank_account_id === payFrom.account_id)
+  const active = mandates.find(m => m.status === 'active' && m.bank_account_id === payFrom.account_id) ?? null
+  const cap = payFrom.limit_cap_paise / 100
 
-  const available = customer ? Math.floor(customer.available_paise / 100) : WALLET_RUPEES
-  const total = typedTotal ?? String(Math.min(WALLET_RUPEES, available))
+  const available = customer ? Math.floor(customer.available_paise / 100) : 0
+  const total = typedTotal ?? String(Math.min(cap, available))
   const perItem = typedPerItem ?? total
 
   // A new page starts at the top, and going back returns to the same place, unless a product was just chosen.
@@ -85,12 +90,18 @@ export default function App({ account }: { account: Account }) {
     } catch { /* Backend may not be running yet. */ }
   }
 
-  useEffect(() => {
-    fetch(`${API}/mandates`).then(r => r.ok ? r.json() : []).then((rows: Mandate[]) => {
-      setMandate(rows.find(m => m.status === 'active') ?? null)
-    }).catch(() => undefined)
-    refreshWallet()
-  }, [])
+  async function refreshLimits() {
+    const response = await fetch(`${API}/mandates`).catch(() => null)
+    if (response?.ok) setMandates(await response.json())
+  }
+
+  const bankIds = banks.map(b => b.account_id).join()
+  useEffect(() => { refreshLimits(); refreshWallet() }, [bankIds])
+
+  function choosePayFrom(id: string) {
+    localStorage.setItem('atlas-pay-from', id)
+    setPayFromId(id); setTotal(null); setPerItem(null); setLimitError('')
+  }
 
   function select(item: SearchCandidate, forNeed: Need) {
     setChosen(item); setNeed(forNeed); setError('')
@@ -140,7 +151,8 @@ export default function App({ account }: { account: Account }) {
     event.preventDefault(); setLimitError('')
     const all = Number(total), each = Number(perItem)
     if (!(all >= 1) || !(each >= 1)) { setLimitError('Enter both amounts.'); return }
-    if (all > available) { setLimitError(`Your wallet has ₹${available.toLocaleString('en-IN')} available.`); return }
+    if (all > available) { setLimitError(`This account has ₹${available.toLocaleString('en-IN')} available.`); return }
+    if (all > cap) { setLimitError(`The limit on a ${payFrom.account_type} account can be at most ₹${cap.toLocaleString('en-IN')}.`); return }
     if (each > all) { setLimitError('The amount per item cannot be more than the total.'); return }
     pending.current = null
     askForLimit(all * 100, each * 100)
@@ -151,7 +163,7 @@ export default function App({ account }: { account: Account }) {
     const known = ['Atlas Demo Store', ...STORE_HOSTS]
     const host = item && hostOf(item.url)
     setReplacingMandateId(replaces?.mandate_id ?? null)
-    setPayView({ kind: 'mandate', why, draft: { max_total_paise: totalPaise, max_per_transaction_paise: Math.min(perItemPaise, totalPaise), duration_days: LIMIT_DAYS, approved_sellers: [...new Set(host ? [...known, host] : known)], acknowledged_unknown_sellers: host && item.seller_trust === 'unknown' ? [host] : [] } })
+    setPayView({ kind: 'mandate', why, draft: { bank_account_id: payFrom.account_id, max_total_paise: totalPaise, max_per_transaction_paise: Math.min(perItemPaise, totalPaise), duration_days: LIMIT_DAYS, approved_sellers: [...new Set(host ? [...known, host] : known)], acknowledged_unknown_sellers: host && item.seller_trust === 'unknown' ? [host] : [] } })
   }
 
   async function approveLimit(draft: MandateDraft) {
@@ -164,27 +176,26 @@ export default function App({ account }: { account: Account }) {
     setBusy(true); setError('')
     try {
       if (replacingMandateId) {
-        // Release the old reserve first so the demo wallet can fund the replacement.
+        // Release the old reserve first so the account can fund the replacement.
         const revoked = await fetch(`${API}/mandates/${replacingMandateId}/revoke`, { method: 'POST' })
         if (!revoked.ok) throw new Error(((await revoked.json()) as { detail?: string }).detail ?? 'The old limit could not be replaced.')
-        setReplacingMandateId(null); setMandate(null)
+        setReplacingMandateId(null)
       }
       const response = await fetch(`${API}/mandates`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(draft) })
       const data = await response.json(); if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'The limit could not be set.')
-      setMandate(data)
       return data
     } catch (e) { setError((e as Error).message); return null }
-    finally { await refreshWallet(); setBusy(false) }
+    finally { await Promise.all([refreshLimits(), refreshWallet()]); setBusy(false) }
   }
 
   async function revokeMandate() {
-    if (!mandate) return
+    if (!active) return
     setBusy(true); setError('')
     try {
-      const response = await fetch(`${API}/mandates/${mandate.mandate_id}/revoke`, { method: 'POST' })
+      const response = await fetch(`${API}/mandates/${active.mandate_id}/revoke`, { method: 'POST' })
       const data = await response.json(); if (!response.ok) throw new Error(data.detail ?? 'The limit could not be removed.')
-      setMandate(data); setProposal(null); setResult(null)
-      await refreshWallet()
+      setProposal(null); setResult(null)
+      await Promise.all([refreshLimits(), refreshWallet()])
     } catch (e) { setError((e as Error).message) }
     finally { setBusy(false) }
   }
@@ -199,11 +210,11 @@ export default function App({ account }: { account: Account }) {
     pending.current = purchase
     const { item } = purchase
     if (!limit) {
-      const all = Math.min(Number(total) || available, available), each = Math.min(Number(perItem) || all, all)
-      if (all < 1) setPayView({ kind: 'message', text: 'Your demo wallet is empty.' })
+      const all = Math.min(Number(total) || available, available, cap), each = Math.min(Number(perItem) || all, all)
+      if (all < 1) setPayView({ kind: 'message', text: `${accountLabel(payFrom)} has no demo money left. Pay from another account.` })
       else askForLimit(all * 100, each * 100, item)
     } else if (!limit.approved_sellers.includes(hostOf(item.url))) {
-      const left = limit.reserve_remaining_paise || available * 100
+      const left = limit.reserve_remaining_paise || Math.min(available, cap) * 100
       askForLimit(left, limit.max_per_transaction_paise, item, limit, `Your current limit does not cover ${hostOf(item.url).replace(/^www\./, '')}. This one replaces it.`)
     } else await propose(purchase, limit)
   }
@@ -228,14 +239,21 @@ export default function App({ account }: { account: Account }) {
     } finally { setBusy(false) }
   }
 
-  // Offered only when the limit is the sole reason for the block and the wallet can fund it.
+  // Offered only when the limit is the sole reason for the block, and the account can fund a larger one.
   function raiseLimit() {
     const purchase = pending.current
     if (!active || !purchase || !proposal || proposal.policy_status !== 'blocked') return undefined
     const cost = proposal.product.price_paise
     const onlyLimit = proposal.reason_codes.every(code => ['OVER_PER_TRANSACTION_LIMIT', 'OVER_REMAINING_MANDATE', 'OVER_REMAINING_RESERVE'].includes(code))
-    if (!onlyLimit || cost > available * 100 + active.reserve_remaining_paise) return undefined
+    if (!onlyLimit || cost > cap * 100 || cost > available * 100 + active.reserve_remaining_paise) return undefined
     return { label: `Raise limit to ${inr(cost)} per item`, open: () => askForLimit(Math.max(active.reserve_remaining_paise, cost), Math.max(active.max_per_transaction_paise, cost), purchase.item, active, 'This replaces your current limit.') }
+  }
+
+  // Said when no limit on this account could ever cover the price.
+  function overCap() {
+    if (proposal?.policy_status !== 'blocked' || proposal.product.price_paise <= cap * 100) return undefined
+    const better = banks.find(b => b.limit_cap_paise >= proposal.product.price_paise)
+    return `A ${payFrom.account_type} account can spend up to ₹${cap.toLocaleString('en-IN')}. ${better ? `To buy this, pay from ${accountLabel(better)}.` : ''}`
   }
 
   function confirmDetails(event: FormEvent) {
@@ -254,12 +272,7 @@ export default function App({ account }: { account: Account }) {
       const data: Result & { detail?: string } = await response.json(); if (!response.ok) throw new Error(data.detail ?? 'The payment could not be completed.')
       setResult(data); setProposal({ ...proposal, policy_status: data.status })
       if (data.status === 'approved') dismissCapture(pending.current?.item ?? null)
-      const mandatesResponse = await fetch(`${API}/mandates`)
-      if (mandatesResponse.ok) {
-        const rows: Mandate[] = await mandatesResponse.json()
-        setMandate(rows.find(m => m.mandate_id === proposal.mandate_id) ?? mandate)
-      }
-      await refreshWallet()
+      await Promise.all([refreshLimits(), refreshWallet()])
       return data
     } catch (e) { setError((e as Error).message); return null }
     finally { setBusy(false) }
@@ -286,6 +299,7 @@ export default function App({ account }: { account: Account }) {
       {route.listing ? <div hidden={Boolean(route.product)}><CategoryPage key={route.listing} api={API} category={route.listing} onAdd={addToCart} /></div> : <div hidden={Boolean(route.product) || route.profile}>
         <Hero api={API} onAsk={text => setAsked({ text })} />
         <section className="limit" aria-label="Spending limit">
+          <PayFrom accounts={banks} value={payFrom.account_id} onChange={choosePayFrom} />
           {active ? <>
             <p><b>{inr(active.reserve_remaining_paise)}</b> left to spend</p>
             <p>Up to {inr(active.max_per_transaction_paise)} per item, until {new Date(active.expires_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })}</p>
@@ -321,9 +335,9 @@ export default function App({ account }: { account: Account }) {
         <footer>Student project. Demo money only: nothing is ordered or paid for real.</footer>
       </div>}
     </main>
-    <Chat api={API} walletRupees={WALLET_RUPEES} canQuickBuy={canQuickBuy} asked={asked}
+    <Chat api={API} walletRupees={cap} canQuickBuy={canQuickBuy} asked={asked}
       onChooseWeb={(item, forNeed) => { select(item, forNeed); openCheckout() }}
       onQuickBuy={(item, forNeed) => buy({ item, need: forNeed })} />
-    {payView && <AtlasPay key={payView.kind === 'pay' ? payView.request.proposal_id : payView.kind} view={payView} raise={raiseLimit()} wallet={customer} ledger={ledger} mandate={active} onClose={closePay} onApproveMandate={approveLimit} onPay={review} onRevoke={revokeMandate} />}
+    {payView && <AtlasPay key={payView.kind === 'pay' ? payView.request.proposal_id : payView.kind} view={payView} raise={raiseLimit()} overCap={overCap()} accounts={banks} payFrom={payFrom} onPayFrom={choosePayFrom} wallet={customer} ledger={ledger.filter(e => e.account_id === customer?.account_id)} mandate={active} onClose={closePay} onApproveMandate={approveLimit} onPay={review} onRevoke={revokeMandate} />}
   </>
 }

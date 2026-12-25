@@ -9,12 +9,13 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from atlas import bank_store, database, profile_store
+from atlas.banks import BANK_NAMES
 from atlas.main import PUBLIC_PATHS, app
 
 ASHA = {"full_name": "Asha Rao", "phone": "9000000001"}
 RAVI = {"full_name": "Ravi Nair", "phone": "9000000002"}
 LIMIT = {"max_total_paise": 500_000, "max_per_transaction_paise": 300_000, "duration_days": 30}
-ACCOUNT = {"bank_name": "Lotus Demo Bank", "account_type": "savings"}
+ACCOUNT = {"bank_name": "HDFC Bank", "account_type": "savings"}
 DEMO_PURCHASE = {"request": "Find a black backpack with laptop compartment",
                  "intent": {"category": "backpack", "required_features": [], "max_price_paise": 300_000}}
 
@@ -40,6 +41,18 @@ class AccountTests(unittest.TestCase):
         response = client.post("/api/auth/login", json=who)
         self.assertEqual(response.status_code, 200, response.text)
         return client
+
+    def account(self, client, kind="savings"):
+        response = client.post("/api/bank-accounts", json={**ACCOUNT, "account_type": kind})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["account_id"]
+
+    def limit(self, client, account_id, rupees):
+        return client.post("/api/mandates", json={"bank_account_id": account_id, "max_total_paise": rupees * 100,
+                                                  "max_per_transaction_paise": rupees * 100, "duration_days": 30})
+
+    def balances(self, client):
+        return {w["bank_account_id"]: w["balance_paise"] for w in client.get("/api/wallet").json()}
 
     def test_every_other_endpoint_needs_a_login(self):
         client, checked = TestClient(app), 0
@@ -101,21 +114,22 @@ class AccountTests(unittest.TestCase):
     def test_real_bank_details_cannot_be_sent(self):
         client = self.login(ASHA)
         for extra in ({"account_number": "123456789012"}, {"ifsc": "ABCD0123456"}, {"pin": "1234"},
-                      {"bank_name": "State Bank of India"}):
+                      {"bank_name": "Made Up Bank"}):
             with self.subTest(extra=extra):
                 self.assertEqual(client.post("/api/bank-accounts", json={**ACCOUNT, **extra}).status_code, 422)
         self.assertEqual(client.get("/api/me").json()["bank_accounts"], [])
 
     def test_one_user_cannot_see_or_use_anything_of_another(self):
         asha, ravi = self.login(ASHA), self.login(RAVI)
-        account = asha.post("/api/bank-accounts", json=ACCOUNT).json()
-        limit = asha.post("/api/mandates", json=LIMIT).json()["mandate_id"]
+        account, own = self.account(asha), self.account(ravi)
+        limit = asha.post("/api/mandates", json={**LIMIT, "bank_account_id": account}).json()["mandate_id"]
         proposal = asha.post("/api/proposals", json={**DEMO_PURCHASE, "mandate_id": limit}).json()
         self.assertEqual(proposal["policy_status"], "pending_review")
 
-        self.assertEqual(ravi.get("/api/me").json()["bank_accounts"], [])
+        self.assertEqual([a["account_id"] for a in ravi.get("/api/me").json()["bank_accounts"]], [own])
+        self.assertEqual(self.limit(ravi, account, 100).status_code, 404)
         self.assertEqual(ravi.get("/api/mandates").json(), [])
-        self.assertEqual(ravi.delete(f"/api/bank-accounts/{account['account_id']}").status_code, 404)
+        self.assertEqual(ravi.delete(f"/api/bank-accounts/{account}").status_code, 404)
         self.assertEqual(ravi.post(f"/api/mandates/{limit}/revoke").status_code, 404)
         self.assertEqual(ravi.post("/api/proposals", json={**DEMO_PURCHASE, "mandate_id": limit}).status_code, 404)
         for action in ("approve", "reject"):
@@ -130,6 +144,65 @@ class AccountTests(unittest.TestCase):
         self.assertEqual([(w["balance_paise"], w["reserved_paise"]) for w in ravi.get("/api/wallet").json()], [(2_000_000, 0)])
         self.assertEqual([e["entry_type"] for e in ravi.get("/api/wallet/ledger").json()], ["SIMULATED_INITIAL_CREDIT"])
 
+    def test_the_limit_cap_depends_on_the_account_type(self):
+        client = self.login(ASHA)
+        savings, current = self.account(client), self.account(client, "current")
+        refused = self.limit(client, savings, 10_001)
+        self.assertEqual((refused.status_code, refused.json()["detail"]), (409, "The limit on a savings account can be at most ₹10,000."))
+        self.assertEqual(self.limit(client, savings, 10_000).status_code, 200)
+        self.assertEqual(self.limit(client, savings, 1).status_code, 409)  # not a second one on top
+        self.assertEqual(self.limit(client, current, 50_001).status_code, 422)
+        self.assertEqual(self.limit(client, current, 50_000).status_code, 200)
+
+    def test_a_payment_only_debits_the_account_its_limit_is_on(self):
+        client = self.login(ASHA)
+        savings, current = self.account(client), self.account(client, "current")
+        before = self.balances(client)
+        self.limit(client, savings, 5_000)
+        mandate = self.limit(client, current, 5_000).json()["mandate_id"]
+        proposal = client.post("/api/proposals", json={**DEMO_PURCHASE, "mandate_id": mandate}).json()
+        client.post(f"/api/proposals/{proposal['proposal_id']}/review", json={"action": "approve"})
+        after = self.balances(client)
+        self.assertEqual(after[savings], before[savings])
+        self.assertEqual(after[current], before[current] - proposal["product"]["price_paise"])
+
+    def test_nothing_is_paid_from_a_removed_account_or_a_limit_over_the_cap(self):
+        client = self.login(ASHA)
+        for change, reason in (("remove", "BANK_ACCOUNT_REMOVED"), ("shrink", "LIMIT_ABOVE_ACCOUNT_CAP")):
+            with self.subTest(change=change):
+                account = self.account(client, "current")
+                mandate = self.limit(client, account, 20_000).json()["mandate_id"]
+                proposal = client.post("/api/proposals", json={**DEMO_PURCHASE, "mandate_id": mandate}).json()
+                self.assertEqual(proposal["policy_status"], "pending_review")
+                before = self.balances(client)
+                with bank_store._connect() as conn:  # behind the app's back, so only the check at approval can stop it
+                    conn.execute("DELETE FROM bank_accounts WHERE account_id=?" if change == "remove"
+                                 else "UPDATE bank_accounts SET account_type='savings' WHERE account_id=?", (account,))
+                result = client.post(f"/api/proposals/{proposal['proposal_id']}/review", json={"action": "approve"}).json()
+                self.assertEqual(result["status"], "blocked")
+                self.assertIn(reason, result["message"])
+                self.assertEqual({**before, **self.balances(client)}, before)
+
+    def test_removing_an_account_ends_its_limit(self):
+        client = self.login(ASHA)
+        account = self.account(client)
+        self.limit(client, account, 1_000)
+        self.assertEqual(client.delete(f"/api/bank-accounts/{account}").status_code, 200)
+        self.assertEqual([m["status"] for m in client.get("/api/mandates").json()], ["revoked"])
+        self.assertEqual(client.get("/api/wallet").json(), [])
+
+    def test_bank_list_has_the_well_known_names_and_old_invented_ones_are_renamed(self):
+        client = self.login(ASHA)
+        names = [b["name"] for b in client.get("/api/banks").json()]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertGreater(len(names), 100)
+        self.assertLessEqual({"State Bank of India", "HDFC Bank", "ICICI Bank", "Citibank"}, BANK_NAMES)
+        self.account(client)
+        with bank_store._connect() as conn:
+            conn.execute("UPDATE bank_accounts SET bank_name='Banyan Demo Bank'")
+        bank_store.initialize_bank_store()
+        self.assertEqual(client.get("/api/me").json()["bank_accounts"][0]["bank_name"], "State Bank of India")
+
     def test_first_user_keeps_the_wallet_from_before_logins(self):
         with database.database() as conn:  # a limit made by the version without logins
             conn.execute("""INSERT INTO mandates(mandate_id,max_total_paise,max_per_transaction_paise,reserve_remaining_paise,
@@ -137,19 +210,23 @@ class AccountTests(unittest.TestCase):
                          (datetime.now(UTC).isoformat(), (datetime.now(UTC) + timedelta(days=5)).isoformat()))
             conn.execute("UPDATE wallet_accounts SET balance_paise=1284600,reserved_paise=50000 WHERE account_id='demo-customer'")
         asha, ravi = self.login(ASHA), self.login(RAVI)
+        self.assertEqual(asha.get("/api/wallet").json(), [])
+        self.account(ravi), self.account(asha, "current")
+        self.account(asha)
+        old = asha.get("/api/me").json()["bank_accounts"][1]["account_id"]  # the first savings account
         self.assertEqual([m["mandate_id"] for m in asha.get("/api/mandates").json()], ["old"])
-        self.assertEqual(asha.get("/api/wallet").json()[0]["balance_paise"], 1_284_600)
+        self.assertEqual(sorted(self.balances(asha).values()), [1_284_600, 10_000_000])
+        self.assertEqual(self.balances(asha)[old], 1_284_600)
         self.assertEqual(ravi.get("/api/mandates").json(), [])
         self.assertEqual(ravi.get("/api/wallet").json()[0]["balance_paise"], 2_000_000)
         self.assertEqual(asha.post("/api/mandates/old/revoke").json()["status"], "revoked")
         database.initialize_database()  # a restart changes nothing
         self.login(ASHA)
-        self.assertEqual(asha.get("/api/wallet").json()[0]["available_paise"], 1_284_600)
+        self.assertEqual([w["available_paise"] for w in asha.get("/api/wallet").json() if w["bank_account_id"] == old], [1_284_600])
 
     def test_names_and_phones_are_only_in_the_profile_database_and_not_readable_there(self):
         client = self.login(ASHA)
-        client.post("/api/bank-accounts", json=ACCOUNT)
-        client.post("/api/mandates", json=LIMIT)
+        self.limit(client, self.account(client), 1_000)
         token = client.cookies["atlas_session"]
         for file in self.folder.iterdir():
             content = file.read_bytes()

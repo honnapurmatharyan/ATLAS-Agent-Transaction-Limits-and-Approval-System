@@ -55,10 +55,11 @@ class BrowseTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
 
-    def mandate(self):
-        return self.client.post("/api/mandates", json={
-            "max_total_paise": 500_000, "max_per_transaction_paise": 500_000, "duration_days": 30,
+    def mandate(self):  # one per test: an account can have only one active limit
+        self.made = getattr(self, "made", None) or self.client.post("/api/mandates", json={
+            "bank_account_id": "test-account", "max_total_paise": 500_000, "max_per_transaction_paise": 500_000, "duration_days": 30,
             "approved_sellers": ["www.flipkart.com"]}).json()["mandate_id"]
+        return self.made
 
     def propose(self, candidate, **extra):
         return self.client.post("/api/proposals", json={
@@ -227,9 +228,10 @@ class BrowseTests(unittest.TestCase):
 
     def test_add_to_cart_is_blocked_over_the_limit_and_refused_without_a_price(self):
         candidate = self.choose()
-        with patch.object(self, "mandate", lambda: self.client.post("/api/mandates", json={
-                "max_total_paise": 100_000, "max_per_transaction_paise": 100_000, "duration_days": 30,
-                "approved_sellers": ["www.flipkart.com"]}).json()["mandate_id"]):
+        small = self.client.post("/api/mandates", json={
+            "bank_account_id": "test-account", "max_total_paise": 100_000, "max_per_transaction_paise": 100_000,
+            "duration_days": 30, "approved_sellers": ["www.flipkart.com"]}).json()["mandate_id"]
+        with patch.object(self, "mandate", lambda: small):
             blocked = self.propose(candidate, simulation_checkout=True).json()
             self.assertEqual(blocked["policy_status"], "blocked")
             self.assertIn("OVER_PER_TRANSACTION_LIMIT", blocked["reason_codes"])

@@ -6,7 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .bank_store import BANKS
+from .bank_store import LIMIT_CAP_PAISE
+from .banks import BANK_NAMES
 from .categories import CATEGORIES, canonical_category
 
 
@@ -36,8 +37,10 @@ class MandateStatus(StrEnum):
 
 
 class MandateCreate(BaseModel):
-    max_total_paise: int = Field(gt=0, le=2_000_000)
-    max_per_transaction_paise: int = Field(gt=0, le=2_000_000)
+    bank_account_id: str = Field(max_length=64)
+    # The account's own cap, by its type, is checked in service.create_mandate.
+    max_total_paise: int = Field(gt=0, le=max(LIMIT_CAP_PAISE.values()))
+    max_per_transaction_paise: int = Field(gt=0, le=max(LIMIT_CAP_PAISE.values()))
     duration_days: int = Field(ge=1, le=90)
     approved_sellers: list[str] = Field(default_factory=lambda: ["Atlas Demo Store"], max_length=60)
     # Sellers outside the trusted list may be included only when the user explicitly
@@ -58,6 +61,7 @@ class MandateCreate(BaseModel):
 
 class Mandate(BaseModel):
     mandate_id: str
+    bank_account_id: str | None = None
     max_total_paise: int
     max_per_transaction_paise: int
     amount_spent_paise: int
@@ -372,9 +376,9 @@ class BankAccountCreate(BaseModel):
 
     @field_validator("bank_name")
     @classmethod
-    def demo_bank_only(cls, value: str) -> str:
-        if value not in BANKS:
-            raise ValueError("Choose one of the demo banks")
+    def listed_bank_only(cls, value: str) -> str:
+        if value not in BANK_NAMES:
+            raise ValueError("Choose a bank from the list")
         return value
 
 
@@ -384,6 +388,7 @@ class BankAccount(BaseModel):
     account_type: Literal["savings", "current"]
     account_number: str
     ifsc: str
+    limit_cap_paise: int
     created_at: datetime
 
 
@@ -403,6 +408,7 @@ class PurchaseResult(BaseModel):
 
 class WalletSnapshot(BaseModel):
     account_id: str
+    bank_account_id: str
     owner_name: str
     balance_paise: int
     reserved_paise: int
