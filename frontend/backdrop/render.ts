@@ -8,6 +8,11 @@
 // Each shot gives three pictures: "base" (moon and sky), "light" (everything lit by the flame, windows and fairy lights)
 // and a small "mask", whose red, green and blue say how much of that light comes from the flame or windows and from two
 // sets of fairy lights, so that the site can let them flicker separately.
+//
+// Two more runs of "lantern" and "eve" make the year playable. Both are cut down to the part around the digits:
+//   &only=guide&n=24   "guide": which way each surface faces (red, green) and what it is (blue: gold 1, snow on a digit .5,
+//                      other near things .25, the ground .12), and "sky": white where fireworks can be seen
+//   &only=bare         "bare" and "barelight": base and light again, without the snow on the digits
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { ImprovedNoise } from 'three/examples/jsm/math/ImprovedNoise.js'
@@ -15,7 +20,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 const query = new URLSearchParams(location.search), num = (k: string, d: number) => Number(query.get(k) ?? d)
 const shot = query.get('shot') ?? 'lantern', W = num('w', 960), H = num('h', 540), N = num('n', 40), SAVE = query.get('save')
-const tall = H > W
+const tall = H > W, ONLY = query.get('only')
 
 // ---- Small tools
 let seed = 7
@@ -115,7 +120,7 @@ function firs(trees: Tree[], kinds: Bough[]) {
   const place = new THREE.Object3D(); place.rotation.order = 'YXZ'
   for (const { x, y, z, h, w = .3, n = 150 } of trees) {
     const put = kinds.map(() => [] as THREE.Matrix4[])
-    const trunk = new THREE.CylinderGeometry(h * .004, h * .016, h, 8).translate(0, h / 2, 0); add(trunk, barkMat, x, y, z)
+    const trunk = new THREE.CylinderGeometry(h * .004, h * .016, h, 8).translate(0, h / 2, 0); add(trunk, barkMat, x, y, z).userData.kind = 0
     const lean = rand(6.28), thin = rand(9)
     for (let i = 0; i < n; i++) {
       const t = Math.pow((i + .5) / n, 1.25), az = i * 2.39996 + rand(.5, -.5)
@@ -129,7 +134,7 @@ function firs(trees: Tree[], kinds: Bough[]) {
       if (!put[k].length) return
       for (const [g, m] of [[kind.green, needleMat], [kind.snow, treeSnow]] as const) {
         if (!g) continue
-        const mesh = new THREE.InstancedMesh(g, m, put[k].length); put[k].forEach((q, i) => mesh.setMatrixAt(i, q))
+        const mesh = new THREE.InstancedMesh(g, m, put[k].length); put[k].forEach((q, i) => mesh.setMatrixAt(i, q)); mesh.userData.kind = 0
         mesh.castShadow = mesh.receiveShadow = true; mesh.computeBoundingSphere(); scene.add(mesh)
       }
     })
@@ -165,6 +170,7 @@ const glossy: THREE.MeshStandardMaterial[] = []
 const shiny = (o: THREE.MeshPhysicalMaterialParameters) => { const m = new THREE.MeshPhysicalMaterial(o); glossy.push(m); return m }
 const brass = shiny({ color: '#c79a55', metalness: 1, roughness: .24 })
 const iron = shiny({ color: '#16161a', metalness: .75, roughness: .42 })
+const digitParts: THREE.Mesh[] = [], digitSnow: THREE.Mesh[] = []
 const string = new THREE.MeshStandardMaterial({ color: '#8b6f41', roughness: .7 })
 
 function bauble(r: number, material: THREE.Material, bands = false) {
@@ -265,7 +271,7 @@ function year(width: number, x: number, z: number, turn: number, height: (x: num
     const g = new THREE.Group(), foot = group.localToWorld(V((at + w / 2) * k, 0, 0))
     g.position.set((at + w / 2) * k, height(foot.x, foot.z) - .003, 0); g.rotation.set(-.03 + n * .012, [.05, -.04, .03, -.06][n], [.012, -.014, .008, .016][n]); g.scale.setScalar(k); group.add(g)
     const solid = mergeGeometries(shapes.map(s => new THREE.ExtrudeGeometry(s, { depth, bevelThickness: .022, bevelSize: .018, bevelSegments: 5, curveSegments: 24 }).translate(-w / 2, 0, -depth / 2)))
-    add(solid, satin, 0, 0, 0, g)
+    const metal = add(solid, satin, 0, 0, 0, g); metal.userData.kind = 1; digitParts.push(metal)
     // Snow that settled on top, thick where the metal is level and none where it is steep
     const lines = shapes.map(s => s.getPoints(24)), top = (u: number) => { let best = -9; for (const l of lines) for (let i = 0; i < l.length; i++) { const a = l[i], b = l[(i + 1) % l.length]; if ((a.x - u) * (b.x - u) <= 0 && a.x !== b.x) best = Math.max(best, a.y + (b.y - a.y) * (u - a.x) / (b.x - a.x)) } return best }
     const cap = new THREE.PlaneGeometry(1, 1, 150, 48).rotateX(-Math.PI / 2), p = cap.attributes.position, o = rand(40), deep: number[] = []
@@ -279,7 +285,7 @@ function year(width: number, x: number, z: number, turn: number, height: (x: num
     // Where the outline drops away there is nothing for snow to lie on, so leave those pieces out
     const ix = cap.index!, keep: number[] = []
     for (let i = 0; i < ix.count; i += 3) { const t = [ix.getX(i), ix.getX(i + 1), ix.getX(i + 2)], ys = t.map(q => p.getY(q)); if (Math.max(...ys) - Math.min(...ys) < .07 && Math.min(...t.map(q => deep[q])) > .3) keep.push(...t) }
-    cap.setIndex(keep); cap.computeVertexNormals(); add(cap, snow, 0, 0, 0, g)
+    cap.setIndex(keep); cap.computeVertexNormals(); const settled = add(cap, snow, 0, 0, 0, g); settled.userData.kind = .5; settled.visible = ONLY !== 'bare'; digitSnow.push(settled)
     at += w + gap
   })
 }
@@ -301,7 +307,7 @@ function ground(height: (x: number, z: number) => number, near: number, far: num
   }
   g.computeVertexNormals(); const n = g.attributes.normal
   if (n.getY(Math.floor(n.count / 2)) < 0) { const ix = g.index!; for (let i = 0; i < ix.count; i += 3) { const a = ix.getX(i); ix.setX(i, ix.getX(i + 2)); ix.setX(i + 2, a) } g.computeVertexNormals() }
-  add(g, snow)
+  add(g, snow).userData.kind = .12
 }
 
 // ---- The three pictures
@@ -455,8 +461,22 @@ const px = new Uint8Array(4), gl = renderer.getContext()
 const note = document.getElementById('note')!
 
 let tris = 0
+const GUIDE = -1
+/** Paints every surface with the way it faces and what it is, instead of its colour. */
+function setGuide() {
+  const made = new Map<number, THREE.Material>()
+  const paint = (kind: number) => {
+    const m = made.get(kind) ?? (kind === 0 ? new THREE.MeshBasicMaterial({ color: new THREE.Color(.5, .5, 0), fog: false, side: THREE.DoubleSide }) : new THREE.MeshNormalMaterial({ side: THREE.DoubleSide }))
+    if (kind !== 0) m.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('normalize( normal ) * 0.5 + 0.5, diffuseColor.a', `normalize(normal).xy * .5 + .5, ${kind.toFixed(2)}, 1.`) }
+    m.customProgramCacheKey = () => `guide${kind}`
+    made.set(kind, m); return m
+  }
+  const lit = new Set<THREE.Object3D>(bulbs.map(b => b.mesh))
+  scene.traverse(o => { if (lit.has(o)) o.visible = false; else if (o instanceof THREE.Mesh) o.material = paint(o === dome ? 0 : o.userData.kind ?? .25) })
+}
+
 async function gather(p: number, n: number) {
-  setPass(p)
+  if (p === GUIDE) setGuide(); else setPass(p)
   let a = target(THREE.FloatType), b = target(THREE.FloatType)
   renderer.setRenderTarget(a); renderer.setClearColor(0, 0); renderer.clear()
   const right = V(), up = V(), look = c.look.clone().sub(c.eye).normalize()
@@ -474,6 +494,7 @@ async function gather(p: number, n: number) {
     { renderer.setRenderTarget(one); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.HALF_FLOAT, new Uint16Array(4)); note.textContent = `${shot} ${p} ${i}/${n}, ${Math.round(tris / 1e5) / 10} M triangles${gl.isContextLost() ? ', context lost' : ''}`; await new Promise(r => setTimeout(r, 60)) } // leaves the computer usable meanwhile
   }
   b.dispose()
+  if (p === GUIDE) { const plain = target(THREE.HalfFloatType); run(pass('uniform sampler2D a; uniform float k; void main(){ gl_FragColor = texture2D(a, u) * k; }', { a: { value: a.texture }, k: { value: 1 / n } }), plain); return plain.texture }
   // Glare: bright spots spill a little light around them, as in a real lens.
   const blur = 'uniform sampler2D a; uniform vec2 d; void main(){ vec4 s = vec4(0.); float w = 0.; for (int i = -24; i <= 24; i++) { float k = exp(-float(i * i) / 180.); s += texture2D(a, u + d * float(i)) * k; w += k; } gl_FragColor = s / w; }'
   const glares: THREE.Texture[] = []
@@ -499,9 +520,47 @@ async function save(name: string) {
   return blob.size
 }
 
+/** Where each digit stands in the picture (left, top, right, bottom, from 0 to 1), and the part around them that is kept. */
+function digitBoxes() {
+  const look = c.look.clone().sub(c.eye).normalize(), eye = new THREE.PerspectiveCamera(c.fov, W / H, .05, 400)
+  eye.position.copy(c.eye); eye.lookAt(c.eye.clone().add(look)); eye.updateMatrixWorld()
+  const round = (v: number) => Math.round(v * 1e4) / 1e4
+  const boxes = digitParts.map((m, i) => {
+    let box = [9, 9, -9, -9]
+    for (const part of [m, digitSnow[i]]) { part.updateWorldMatrix(true, false); const p = part.geometry.attributes.position, used = part.geometry.index ? [...part.geometry.index.array] : [...Array(p.count).keys()]
+      for (const k of used) { const v = V().fromBufferAttribute(p, k).applyMatrix4(part.matrixWorld).project(eye), x = v.x * .5 + .5 - (c.shiftX ?? 0), y = .5 - v.y * .5 + (c.shiftY ?? 0); box = [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)] } }
+    return box.map(round)
+  })
+  const px = Math.max(.03, .05 * H / W), all = [Math.min(...boxes.map(b => b[0])) - px, Math.min(...boxes.map(b => b[1])) - .035, Math.max(...boxes.map(b => b[2])) + px, Math.max(...boxes.map(b => b[3])) + .035]
+  // Whole pixels, so that the pieces lie exactly over the pictures.
+  const cut = [Math.floor(all[0] * W), Math.floor(all[1] * H), Math.ceil(all[2] * W), Math.ceil(all[3] * H)]
+  return { boxes, cut }
+}
+
 async function main() {
   await new Promise(r => setTimeout(r, 200))
   const start = performance.now(), size = tall ? 'tall' : 'wide'
+  const done = async (text: string) => { note.textContent = `done in ${Math.round((performance.now() - start) / 1000)} s ${text}`; document.title = 'done'; if (SAVE) await fetch(`${SAVE}/${shot}-${size}.txt`, { method: 'POST', body: note.textContent }) }
+  if (ONLY) {
+    const { boxes, cut: [x0, y0, x1, y1] } = digitBoxes(), out: Record<string, number> = {}
+    const piece = async (name: string, fragment: string, uniforms: Record<string, THREE.IUniform>) => {
+      renderer.setSize(x1 - x0, y1 - y0, false)
+      run(pass(`${film} uniform vec4 cut; vec2 at(){ return cut.xy + u * cut.zw; } ${fragment}`, { ...uniforms, cut: { value: new THREE.Vector4(x0 / W, 1 - y1 / H, (x1 - x0) / W, (y1 - y0) / H) } }), null)
+      out[name] = await save(`${shot}-${size}-${name}`)
+    }
+    if (ONLY === 'guide') {
+      const a = { value: await gather(GUIDE, N) }
+      await piece('guide', 'uniform sampler2D a; void main(){ gl_FragColor = vec4(texture2D(a, at()).rgb, 1.); }', { a })
+      renderer.setSize(Math.round(W / 2), Math.round(H / 2), false)
+      run(pass('uniform sampler2D a; void main(){ gl_FragColor = vec4(vec3(1. - smoothstep(.15, .23, texture2D(a, u).b)), 1.); }', { a }), null); out.sky = await save(`${shot}-${size}-sky`)
+    } else {
+      const s = { value: await gather(0, N) }, e = { value: c.exposure }
+      await piece('bare', 'uniform sampler2D s; uniform float e; void main(){ gl_FragColor = vec4(srgb(aces(texture2D(s, at()).rgb * e)), 1.); }', { s, e })
+      const f = { value: await gather(FLAME, Math.ceil(N * .6)) }, a = { value: await gather(SET_A, Math.ceil(N * .8)) }, b = { value: await gather(SET_B, Math.ceil(N * .8)) }
+      await piece('barelight', 'uniform sampler2D f, a, b; uniform float e; void main(){ gl_FragColor = vec4(srgb(aces((texture2D(f, at()).rgb + texture2D(a, at()).rgb + texture2D(b, at()).rgb) * e)), 1.); }', { f, a, b, e })
+    }
+    return done(JSON.stringify({ boxes, cut: [x0 / W, y0 / H, (x1 - x0) / W, (y1 - y0) / H].map(v => Math.round(v * 1e5) / 1e5), out }))
+  }
   const base = await gather(0, N), flame = await gather(FLAME, Math.ceil(N * .6)), a = await gather(SET_A, Math.ceil(N * .8)), b = await gather(SET_B, Math.ceil(N * .8))
   const out: Record<string, number> = {}
   run(pass(`${film} uniform sampler2D a; uniform float e; void main(){ gl_FragColor = vec4(srgb(aces(texture2D(a, u).rgb * e)), 1.); }`, { a: { value: base }, e: { value: c.exposure } }), null)

@@ -14,6 +14,5 @@ export default function Hero({ onAsk }: { onAsk: (text: string) => void }) {
       <input aria-label="What are you looking for?" placeholder="What are you looking for?" value={text} maxLength={400} onChange={e => setText(e.target.value)} />
       <button className="button" type="submit">Find</button>
     </form>
-    <p className="promise">ATLAS finds it. You set the limit. Nothing is paid until you approve. <a href="#/about">All of it is demo money.</a></p>
   </section>
 }
