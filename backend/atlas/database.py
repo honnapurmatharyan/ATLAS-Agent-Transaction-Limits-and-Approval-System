@@ -194,6 +194,36 @@ def initialize_database() -> None:
                 reserved_delta_paise INTEGER NOT NULL,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS orders (
+                order_id TEXT PRIMARY KEY,
+                mandate_id TEXT NOT NULL REFERENCES mandates(mandate_id),
+                total_paise INTEGER NOT NULL CHECK(total_paise > 0),
+                status TEXT NOT NULL CHECK(status IN ('pending_review','approved','rejected','blocked')),
+                cart_item_ids_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS cart_items (
+                cart_item_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                category TEXT NOT NULL,
+                item_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                seller TEXT NOT NULL,
+                image_url TEXT,
+                typed_price_paise INTEGER CHECK(typed_price_paise IS NULL OR typed_price_paise > 0),
+                options TEXT NOT NULL DEFAULT '',
+                quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 5),
+                added_at TEXT NOT NULL,
+                UNIQUE(user_id, category, item_id, options)
+            );
+            CREATE TABLE IF NOT EXISTS messages (
+                message_id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                body TEXT NOT NULL,
+                channel TEXT NOT NULL CHECK(channel IN ('queued','screen','telegram')),
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_messages_user ON messages(user_id, created_at);
             CREATE INDEX IF NOT EXISTS idx_proposals_mandate ON proposals(mandate_id, created_at);
             CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_events(created_at);
             CREATE INDEX IF NOT EXISTS idx_ledger_account ON ledger_entries(account_id, created_at);
@@ -228,6 +258,10 @@ def initialize_database() -> None:
                     "max_price_paise": row["budget_paise"],
                 }
                 conn.execute("UPDATE proposals SET intent_json=? WHERE proposal_id=?", (json_dump(migrated_intent), row["proposal_id"]))
+        # An order from the cart is one proposal for each product, approved and paid together.
+        for column, ddl in (("order_id", "TEXT REFERENCES orders(order_id)"), ("quantity", "INTEGER NOT NULL DEFAULT 1 CHECK(quantity > 0)")):
+            if column not in proposal_columns:
+                conn.execute(f"ALTER TABLE proposals ADD COLUMN {column} {ddl}")
         candidate_columns = {row["name"] for row in conn.execute("PRAGMA table_info(search_candidates)")}
         if "inspection_json" not in candidate_columns:
             conn.execute("ALTER TABLE search_candidates ADD COLUMN inspection_json TEXT")
@@ -256,7 +290,7 @@ def initialize_database() -> None:
         conn.execute("DROP INDEX IF EXISTS idx_wallet_user")
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_bank_account ON wallet_accounts(bank_account_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_mandates_user ON mandates(user_id, created_at)")
-        conn.execute("PRAGMA user_version = 9")
+        conn.execute("PRAGMA user_version = 10")
         seed_time = datetime.now(UTC).isoformat()
         inserted = conn.execute(
             "INSERT OR IGNORE INTO wallet_accounts(account_id,owner_name,account_type,balance_paise,reserved_paise,created_at) VALUES ('demo-customer','ATLAS Demo Customer','customer',2000000,0,?)",

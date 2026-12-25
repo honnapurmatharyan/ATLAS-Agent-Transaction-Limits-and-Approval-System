@@ -332,6 +332,82 @@ class ReviewProposal(BaseModel):
     policy_status: DecisionStatus
     reason_codes: list[str]
     created_at: datetime
+    quantity: int = 1
+
+
+class ReviewOrder(BaseModel):
+    """Everything in the cart as one payment. It is approved or refused as a whole."""
+    order_id: str
+    mandate_id: str
+    total_paise: int
+    policy_status: DecisionStatus
+    reason_codes: list[str]
+    items: list[ReviewProposal]
+
+
+class OrderCreate(BaseModel):
+    mandate_id: str = Field(max_length=64)
+
+
+class CartAdd(BaseModel):
+    category: str = Field(min_length=1, max_length=80)
+    item_id: str = Field(min_length=1, max_length=64)
+    options: str | None = Field(default=None, max_length=160)
+    # Used only when ATLAS does not know the product's price.
+    price_paise: int | None = Field(default=None, gt=0, le=100_000_000)
+
+
+class CartQuantity(BaseModel):
+    quantity: int = Field(ge=0, le=5)
+
+
+class CartItem(BaseModel):
+    cart_item_id: str
+    category: str
+    item_id: str
+    name: str
+    seller: str
+    url: str | None
+    image_url: str | None
+    options: str
+    quantity: int
+    price_paise: int | None
+    price_typed: bool
+
+
+class Cart(BaseModel):
+    items: list[CartItem]
+    count: int
+    total_paise: int
+
+
+class PurchasedItem(BaseModel):
+    name: str
+    seller: str
+    quantity: int
+    price_paise: int  # of one piece
+    category: str
+    # Null once the product has left the saved list.
+    item_id: str | None
+    image_url: str | None
+
+
+class Purchase(BaseModel):
+    """One approved payment, for one product or a whole cart."""
+    purchase_id: str
+    paid_at: datetime
+    bank_account_id: str | None
+    account_ending: str | None  # null when the account was removed
+    total_paise: int
+    simulated: Literal[True] = True
+    items: list[PurchasedItem]
+
+
+class UserMessage(BaseModel):
+    message_id: str
+    body: str
+    channel: Literal["queued", "screen", "telegram"]
+    created_at: datetime
 
 
 class ReviewAction(BaseModel):
@@ -367,6 +443,41 @@ class SignIn(ProfileName):
         return match.group(1)
 
 
+class LoginCode(BaseModel):
+    challenge: str
+    expires_in: int
+    resend_in: int
+    sent_to: Literal["telegram", "screen"]
+    # The message itself, only when ATLAS has to show it because no text was sent.
+    message: str | None = None
+
+
+class TelegramStatus(BaseModel):
+    """bot is the bot's public username; None means no working token is saved on this computer."""
+    bot: str | None
+    linked: bool
+
+
+class TelegramLink(BaseModel):
+    bot: str
+    code: str
+    url: str
+    expires_in: int
+
+
+class CodeEntry(BaseModel):
+    challenge: str = Field(max_length=100)
+    code: str = Field(max_length=20)
+
+    @field_validator("code")
+    @classmethod
+    def six_digits(cls, value: str) -> str:
+        code = re.sub(r"\s", "", value)
+        if not re.fullmatch(r"[0-9]{6}", code):
+            raise ValueError("Enter the 6-digit code")
+        return code
+
+
 class BankAccountCreate(BaseModel):
     """There is deliberately no account number or IFSC here, and unknown fields are refused:
     ATLAS makes them up, so a real bank account can never be sent."""
@@ -400,7 +511,8 @@ class Me(BaseModel):
 
 
 class PurchaseResult(BaseModel):
-    proposal_id: str
+    proposal_id: str | None = None
+    order_id: str | None = None
     status: DecisionStatus
     message: str
     simulated_transaction_id: str | None = None

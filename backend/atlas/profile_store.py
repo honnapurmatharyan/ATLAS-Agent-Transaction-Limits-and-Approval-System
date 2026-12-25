@@ -4,7 +4,9 @@ Names and phone numbers are encrypted with Windows DPAPI for the current Windows
 protect against malware or processes running as that same user. The other databases refer to a user
 only by a random id.
 
-Signing in with a name and phone number keeps profiles apart; it does not prove who someone is.
+Logging in takes a one-time code. Once a profile is linked to Telegram the code goes there, which shows that
+the person can read that chat; it does not prove who owns the phone number. Until then, and when sending
+fails, the code is shown on screen and only keeps profiles apart.
 """
 from __future__ import annotations
 
@@ -24,6 +26,12 @@ from .database import DATA_DIR
 
 PROFILE_DB_PATH = DATA_DIR / "atlas_profile.sqlite3"
 SESSION_LIFETIME = timedelta(days=7)
+CODE_LIFETIME = timedelta(minutes=5)
+CODE_TRIES = 5
+RESEND_AFTER = timedelta(seconds=30)
+LINK_LIFETIME = timedelta(minutes=10)
+LINK_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # none that look alike
+CODE_WINDOW, CODES_PER_WINDOW = timedelta(minutes=15), 5
 
 
 class ProfileStoreError(RuntimeError):
@@ -36,6 +44,14 @@ class NameMismatchError(ValueError):
     def __init__(self, user_id: str) -> None:
         super().__init__("That name does not match the profile for this phone number.")
         self.user_id = user_id
+
+
+class CodeError(ValueError):
+    """The login code is wrong, used or too old."""
+
+
+class CodeWaitError(ValueError):
+    """Too many codes were asked for."""
 
 
 class _Blob(ctypes.Structure):
@@ -104,6 +120,17 @@ def initialize_profile_store() -> None:
           token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES profiles(user_id) ON DELETE CASCADE,
           created_at TEXT NOT NULL, expires_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS login_codes (
+          challenge_hash TEXT PRIMARY KEY, phone_key TEXT NOT NULL, encrypted_payload BLOB NOT NULL,
+          code_hash TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, ended INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL, expires_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS telegram_links (
+          user_id TEXT PRIMARY KEY REFERENCES profiles(user_id) ON DELETE CASCADE, encrypted_chat BLOB NOT NULL, linked_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS telegram_codes (
+          user_id TEXT PRIMARY KEY REFERENCES profiles(user_id) ON DELETE CASCADE, code_hash TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS phone_lookup_key (
           key_id INTEGER PRIMARY KEY CHECK(key_id=1), encrypted_key BLOB NOT NULL
         );
@@ -142,6 +169,93 @@ def sign_in(full_name: str, phone: str) -> tuple[str, bool]:
         conn.execute("INSERT INTO profiles(user_id,phone_key,encrypted_payload,created_at,updated_at) VALUES(?,?,?,?,?)",
                      (user_id, key, _seal(full_name, phone), now, now))
         return user_id, True
+
+
+def create_code(full_name: str, phone: str) -> tuple[str, str, str | None]:
+    """Return (challenge, code, user_id or None for a new number) for a login. The challenge stays with the browser that asked, and only
+    hashes of both are stored. A new code ends the earlier ones. No profile is made until a code is used."""
+    now = datetime.now(UTC)
+    challenge, code = secrets.token_urlsafe(24), f"{secrets.randbelow(1_000_000):06d}"
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        key = _phone_key(conn, phone)
+        row = conn.execute("SELECT user_id,encrypted_payload FROM profiles WHERE phone_key=?", (key,)).fetchone()
+        if row and json.loads(_unprotect(row["encrypted_payload"]))["full_name"].casefold() != full_name.casefold():
+            raise NameMismatchError(row["user_id"])
+        conn.execute("DELETE FROM login_codes WHERE created_at<=?", ((now - CODE_WINDOW).isoformat(),))
+        asked = [datetime.fromisoformat(r["created_at"]) for r in
+                 conn.execute("SELECT created_at FROM login_codes WHERE phone_key=? ORDER BY created_at", (key,))]
+        if asked and now < asked[-1] + RESEND_AFTER:
+            raise CodeWaitError(f"Wait {int((asked[-1] + RESEND_AFTER - now).total_seconds()) + 1} seconds before asking for another code.")
+        if len(asked) >= CODES_PER_WINDOW:
+            minutes = int((asked[0] + CODE_WINDOW - now).total_seconds() // 60) + 1
+            raise CodeWaitError(f"Too many codes were asked for. Try again in {minutes} minute{'s' if minutes > 1 else ''}.")
+        conn.execute("UPDATE login_codes SET ended=1 WHERE phone_key=?", (key,))
+        conn.execute("INSERT INTO login_codes(challenge_hash,phone_key,encrypted_payload,code_hash,created_at,expires_at) VALUES(?,?,?,?,?,?)",
+                     (_token_hash(challenge), key, _seal(full_name, phone), _token_hash(f"{challenge}:{code}"),
+                      now.isoformat(), (now + CODE_LIFETIME).isoformat()))
+    return challenge, code, row["user_id"] if row else None
+
+
+def use_code(challenge: str, code: str) -> tuple[str, bool]:
+    """Sign in with a code and return (user_id, created). It works once, and only for the browser that asked."""
+    problem = "This code has ended. Ask for a new one."
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM login_codes WHERE challenge_hash=? AND ended=0 AND tries<? AND expires_at>?",
+                           (_token_hash(challenge), CODE_TRIES, datetime.now(UTC).isoformat())).fetchone()
+        if row and hmac.compare_digest(row["code_hash"], _token_hash(f"{challenge}:{code}")):
+            conn.execute("DELETE FROM login_codes WHERE phone_key=?", (row["phone_key"],))
+            problem = None
+        elif row:
+            conn.execute("UPDATE login_codes SET tries=tries+1 WHERE challenge_hash=?", (row["challenge_hash"],))
+            left = CODE_TRIES - row["tries"] - 1
+            if left:
+                problem = f"That code is not right. {left} {'try' if left == 1 else 'tries'} left."
+    if problem:  # raised after the failed try is saved
+        raise CodeError(problem)
+    who = json.loads(_unprotect(row["encrypted_payload"]))
+    return sign_in(who["full_name"], who["phone"])
+
+
+def create_telegram_code(user_id: str) -> str:
+    """A one-time code that links the chat it is sent from. A new one replaces the last."""
+    code = "".join(secrets.choice(LINK_LETTERS) for _ in range(8))
+    with _connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO telegram_codes(user_id,code_hash,expires_at) VALUES(?,?,?)",
+                     (user_id, _token_hash(code), (datetime.now(UTC) + LINK_LIFETIME).isoformat()))
+    return code
+
+
+def telegram_code_open(user_id: str) -> bool:
+    with _connect() as conn:
+        return conn.execute("SELECT 1 FROM telegram_codes WHERE user_id=? AND expires_at>?",
+                            (user_id, datetime.now(UTC).isoformat())).fetchone() is not None
+
+
+def use_telegram_code(text: str, chat_id: int) -> bool:
+    """Link a chat to the profile whose open code it sent. False for any other text."""
+    code, now = "".join(ch for ch in text.upper() if ch.isalnum()), datetime.now(UTC).isoformat()
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("DELETE FROM telegram_codes WHERE code_hash=? AND expires_at>? RETURNING user_id", (_token_hash(code), now)).fetchone()
+        if row is None:
+            return False
+        conn.execute("INSERT OR REPLACE INTO telegram_links(user_id,encrypted_chat,linked_at) VALUES(?,?,?)",
+                     (row["user_id"], _protect(str(chat_id).encode()), now))
+    return True
+
+
+def telegram_chat(user_id: str) -> int | None:
+    with _connect() as conn:
+        row = conn.execute("SELECT encrypted_chat FROM telegram_links WHERE user_id=?", (user_id,)).fetchone()
+    return int(_unprotect(row["encrypted_chat"])) if row else None
+
+
+def unlink_telegram(user_id: str) -> None:
+    with _connect() as conn:
+        conn.execute("DELETE FROM telegram_links WHERE user_id=?", (user_id,))
+        conn.execute("DELETE FROM telegram_codes WHERE user_id=?", (user_id,))
 
 
 def read_profile(user_id: str) -> dict:

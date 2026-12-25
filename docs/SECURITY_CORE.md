@@ -20,6 +20,8 @@ The agent/catalog layer cannot write directly to the simulated payment ledger. T
 - `wallet_accounts`: one fake balance per bank account, and demo merchant balances, with total and reserved balances.
 - `mandates`: total limit, per-transaction limit, amount spent, remaining reserve, released reserve, seller allowlist, lifecycle status, creation/expiry/revocation timestamps.
 - `proposals`: mandate reference, user request, structured intent snapshot (category, required features, maximum price), selected product, policy result, and reasons.
+- `orders`: the products of a cart paid together. Each is a proposal; the order is approved, blocked or refused as a whole.
+- `cart_items` and `messages`: a user's cart and the texts ATLAS sent about limits and payments. Neither can authorize anything.
 - `payments`: one simulated payment per proposal, protected by a unique proposal constraint.
 - `ledger_entries`: reserve/release, customer debit, merchant credit, and simulated initial-credit postings.
 - `audit_events`: mandate creation/revocation/expiry, proposal outcomes, blocks, and simulated payments.

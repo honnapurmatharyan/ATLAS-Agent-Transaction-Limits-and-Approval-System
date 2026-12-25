@@ -329,11 +329,25 @@ def find_saved(request: str, previous: dict | None = None) -> dict:
             "search_text": text[:500], "total": len(found), "items": found[:FOUND_LIMIT]}
 
 
-def choose_item(category: str, item_id: str) -> dict:
-    """Turn a browsed product into a short-lived candidate for manual review. Nothing is proposed or paid."""
+def saved_item(category: str, item_id: str) -> tuple[str, dict | None]:
+    """(category key, the saved product or None if the list no longer has it)."""
     key = _key(category)
     saved = _saved(key)
-    item = next((i for i in saved[0] if i["item_id"] == item_id), None) if saved else None
+    return key, next((i for i in saved[0] if i["item_id"] == item_id), None) if saved else None
+
+
+def saved_by_url(categories: set[str]) -> dict[str, dict]:
+    """The saved products of these categories by their address, with the category added."""
+    found = {}
+    for category in categories & set(BROWSE_SEARCHES):
+        saved = _saved(category)
+        found.update({item["url"]: {**item, "category": category} for item in (saved[0] if saved else [])})
+    return found
+
+
+def choose_item(category: str, item_id: str) -> dict:
+    """Turn a browsed product into a short-lived candidate for manual review. Nothing is proposed or paid."""
+    key, item = saved_item(category, item_id)
     if item is None:
         raise LookupError("This product list was refreshed. Open the category again and pick the product.")
     assessment = assess_url(item["url"])  # the trust rules may have changed since it was saved

@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
+from . import cart, messages, telegram
 from .bank_store import add_account, get_account, initialize_bank_store, list_accounts, remove_account
 from .banks import BANKS
 from .database import append_audit_event, database, initialize_database, json_dump, json_load, verify_audit_chain
@@ -19,9 +20,12 @@ from .web_search import search_products
 from .vision import VisionConfigurationError, VisionProviderError, analyze_reference_image
 from .seller_trust import assess_url, label_results, seller_host_for_url
 from .page_inspection import inspect_product_page
-from .profile_store import (SESSION_LIFETIME, NameMismatchError, ProfileStoreError, end_session, initialize_profile_store,
-                            read_profile, rename_profile, session_user, sign_in, start_session)
-from .schemas import BankAccount, BankAccountCreate, Me, ProfileName, SignIn
+from .profile_store import (CODE_LIFETIME, LINK_LIFETIME, RESEND_AFTER, SESSION_LIFETIME, CodeError, CodeWaitError,
+                            NameMismatchError, ProfileStoreError, create_code, create_telegram_code, end_session,
+                            initialize_profile_store, read_profile, rename_profile, session_user, start_session,
+                            telegram_chat, telegram_code_open, unlink_telegram, use_code)
+from .schemas import (BankAccount, BankAccountCreate, Cart, CartAdd, CartQuantity, CodeEntry, LoginCode, Me, OrderCreate,
+                      ProfileName, Purchase, ReviewOrder, SignIn, TelegramLink, TelegramStatus, UserMessage)
 from .india_price import listing_price_paise
 from .cart_capture import dismiss_capture, extension_origin, is_extension_request, latest_capture, record_capture
 from .categories import canonical_category, is_known_category
@@ -46,7 +50,7 @@ async def lifespan(_: FastAPI):
 SESSION_COOKIE = "atlas_session"
 # Everything else needs a signed-in user, including endpoints added later. The browser extension
 # has no session; its capture endpoint checks the extension's own origin instead.
-PUBLIC_PATHS = {"/api/health", "/api/auth/login", "/api/auth/logout", "/api/cart/capture", "/api/sellers/assess"}
+PUBLIC_PATHS = {"/api/health", "/api/auth/code", "/api/auth/login", "/api/auth/logout", "/api/cart/capture", "/api/sellers/assess"}
 
 
 def require_login(request: Request) -> str:
@@ -97,13 +101,32 @@ def _account_event(event_type: str, user_id: str, decision: str, **details: str)
         append_audit_event(conn, event_type, None, None, decision, {"user_id": user_id, **details})
 
 
-@app.post("/api/auth/login", response_model=Me)
-def login(payload: SignIn, response: Response) -> dict:
-    """Open the profile for this phone number, or start one. This separates users; it does not verify them."""
+@app.post("/api/auth/code", response_model=LoginCode)
+def request_login_code(payload: SignIn) -> dict:
+    """Step 1 of logging in: a one-time code goes to the profile's Telegram, or on screen when none is linked."""
     try:
-        user_id, created = sign_in(payload.full_name, payload.phone)
+        challenge, code, user_id = create_code(payload.full_name, payload.phone)
     except NameMismatchError as exc:
         _account_event("sign_in_denied", exc.user_id, "denied", reason_code="NAME_MISMATCH")
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except CodeWaitError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+    text = f"ATLAS: {code} is your login code. It works once, for {int(CODE_LIFETIME.total_seconds() // 60)} minutes."
+    sent_to = messages.send_text(user_id, text)
+    return {"challenge": challenge, "expires_in": int(CODE_LIFETIME.total_seconds()), "resend_in": int(RESEND_AFTER.total_seconds()),
+            "sent_to": sent_to, "message": text if sent_to == "screen" else None}
+
+
+@app.post("/api/auth/login", response_model=Me)
+def login(payload: CodeEntry, response: Response) -> dict:
+    """Step 2: the code opens the profile for that phone number, or starts one."""
+    try:
+        user_id, created = use_code(payload.challenge, payload.code)
+    except CodeError as exc:
+        with database() as conn:
+            append_audit_event(conn, "sign_in_denied", None, None, "denied", {"reason_code": "LOGIN_CODE_REFUSED"})
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except NameMismatchError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     open_wallets(user_id, list_accounts(user_id))
     _account_event("profile_created" if created else "signed_in", user_id, "allowed")
@@ -149,11 +172,12 @@ def add_bank_account(payload: BankAccountCreate, user_id: str = Depends(require_
 
 
 @app.delete("/api/bank-accounts/{account_id}")
-def remove_bank_account(account_id: str, user_id: str = Depends(require_login)) -> dict[str, str]:
+def remove_bank_account(account_id: str, background: BackgroundTasks, user_id: str = Depends(require_login)) -> dict[str, str]:
     """Remove an account and its spending limit. Past payments stay in the ledger."""
     if get_account(user_id, account_id) is None:
         raise HTTPException(status_code=404, detail="Bank account not found")
     AtlasService(user_id).close_bank_account(account_id)
+    background.add_task(messages.deliver, user_id)
     remove_account(user_id, account_id)
     _account_event("bank_account_removed", user_id, "removed", account_id=account_id)
     return {"status": "removed"}
@@ -340,7 +364,8 @@ def inspect_candidate(candidate_id: str) -> ProductInspection:
 
 
 @app.post("/api/mandates", response_model=Mandate)
-def create_mandate(payload: MandateCreate, service: AtlasService = Depends(user_service)) -> Mandate:
+def create_mandate(payload: MandateCreate, background: BackgroundTasks, service: AtlasService = Depends(user_service)) -> Mandate:
+    background.add_task(messages.deliver, service.user_id)
     try:
         return service.create_mandate(payload)
     except KeyError as exc:
@@ -355,7 +380,8 @@ def list_mandates(service: AtlasService = Depends(user_service)) -> list[Mandate
 
 
 @app.post("/api/mandates/{mandate_id}/revoke", response_model=Mandate)
-def revoke_mandate(mandate_id: str, service: AtlasService = Depends(user_service)) -> Mandate:
+def revoke_mandate(mandate_id: str, background: BackgroundTasks, service: AtlasService = Depends(user_service)) -> Mandate:
+    background.add_task(messages.deliver, service.user_id)
     try:
         return service.revoke_mandate(mandate_id)
     except KeyError as exc:
@@ -373,11 +399,94 @@ def create_proposal(payload: PurchaseRequest, service: AtlasService = Depends(us
 
 
 @app.post("/api/proposals/{proposal_id}/review", response_model=PurchaseResult)
-def review_proposal(proposal_id: str, payload: ReviewAction, service: AtlasService = Depends(user_service)) -> PurchaseResult:
+def review_proposal(proposal_id: str, payload: ReviewAction, background: BackgroundTasks, service: AtlasService = Depends(user_service)) -> PurchaseResult:
+    background.add_task(messages.deliver, service.user_id)
     try:
         return service.review(proposal_id, payload.action)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/cart", response_model=Cart)
+def get_cart(user_id: str = Depends(require_login)) -> dict:
+    return cart.view(user_id)
+
+
+@app.post("/api/cart/items", response_model=Cart)
+def add_to_cart(payload: CartAdd, user_id: str = Depends(require_login)) -> dict:
+    """Put a saved product in the cart. Nothing is proposed or paid."""
+    try:
+        cart.add_item(user_id, payload.category, payload.item_id, payload.options, payload.price_paise)
+    except UnknownCategoryError as exc:
+        raise HTTPException(status_code=404, detail="ATLAS has no such category.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return cart.view(user_id)
+
+
+@app.put("/api/cart/items/{cart_item_id}", response_model=Cart)
+def change_cart_item(cart_item_id: str, payload: CartQuantity, user_id: str = Depends(require_login)) -> dict:
+    """Change how many; zero removes the product."""
+    if not cart.set_quantity(user_id, cart_item_id, payload.quantity):
+        raise HTTPException(status_code=404, detail="This product is not in your cart.")
+    return cart.view(user_id)
+
+
+@app.post("/api/orders", response_model=ReviewOrder)
+def create_order(payload: OrderCreate, service: AtlasService = Depends(user_service)) -> ReviewOrder:
+    """Propose the whole cart as one payment, for the user to approve or decline."""
+    try:
+        return service.create_order(payload.mandate_id, cart.order_lines(service.user_id, payload.mandate_id))
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
+    except (ValueError, LookupError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/orders/{order_id}/review", response_model=PurchaseResult)
+def review_order(order_id: str, payload: ReviewAction, background: BackgroundTasks, service: AtlasService = Depends(user_service)) -> PurchaseResult:
+    background.add_task(messages.deliver, service.user_id)
+    try:
+        return service.review_order(order_id, payload.action)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
+
+
+@app.get("/api/purchases", response_model=list[Purchase])
+def list_purchases(service: AtlasService = Depends(user_service)) -> list[dict]:
+    return service.purchases()
+
+
+@app.get("/api/telegram", response_model=TelegramStatus)
+def telegram_status(user_id: str = Depends(require_login)) -> dict:
+    """While a link code is open, this also looks for it among the messages sent to the bot."""
+    if telegram_code_open(user_id):
+        telegram.read_link_codes()
+    return {"bot": telegram.bot_name(), "linked": telegram_chat(user_id) is not None}
+
+
+@app.post("/api/telegram/link", response_model=TelegramLink)
+def link_telegram(user_id: str = Depends(require_login)) -> dict:
+    bot = telegram.bot_name()
+    if bot is None:
+        raise HTTPException(status_code=409, detail="No Telegram bot is connected to ATLAS yet, or Telegram cannot be reached.")
+    code = create_telegram_code(user_id)
+    return {"bot": bot, "code": code, "url": f"https://t.me/{bot}?start={code}", "expires_in": int(LINK_LIFETIME.total_seconds())}
+
+
+@app.delete("/api/telegram")
+def disconnect_telegram(user_id: str = Depends(require_login)) -> dict[str, str]:
+    unlink_telegram(user_id)
+    _account_event("telegram_unlinked", user_id, "removed")
+    return {"status": "unlinked"}
+
+
+@app.get("/api/messages", response_model=list[UserMessage])
+def list_messages(user_id: str = Depends(require_login)) -> list[dict]:
+    """What ATLAS told this user about their limits and payments, newest first."""
+    return messages.recent(user_id)
 
 
 @app.get("/api/audit")
