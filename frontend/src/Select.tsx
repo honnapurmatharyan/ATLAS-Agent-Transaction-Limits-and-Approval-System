@@ -9,6 +9,7 @@ export default function Select({ label, value, options, onChange, className = ''
   const [at, setAt] = useState(0)
   const button = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLUListElement>(null)
+  const typed = useRef({ text: '', at: 0 }) // letters typed quickly one after another count as one word
   const chosen = Math.max(0, options.findIndex(([v]) => v === value))
 
   // The list goes in the browser's top layer, so no panel or window can cut it off.
@@ -26,13 +27,21 @@ export default function Select({ label, value, options, onChange, className = ''
   }, [open])
   useEffect(() => { if (open) list.current?.children[at]?.scrollIntoView({ block: 'nearest' }) }, [open, at])
 
-  function show() { setAt(chosen); setOpen(true) }
+  function show() { button.current?.focus(); typed.current.text = ''; setAt(chosen); setOpen(true) } // some browsers do not focus a clicked button
+  function find(key: string) {
+    const now = Date.now(), before = now - typed.current.at < 900 ? typed.current.text : '', text = before + key.toLowerCase()
+    typed.current = { text, at: now }
+    const same = [...text].every(c => c === text[0]), word = same ? text[0] : text, from = same ? at + 1 : at // the same letter again goes to the next match
+    for (let n = 0; n < options.length; n++) { const i = (from + n) % options.length; if (options[i][1].toLowerCase().startsWith(word)) return i }
+    return -1
+  }
   function pick(n: number) { setOpen(false); button.current?.focus(); if (options[n][0] !== value) onChange(options[n][0]) }
   function press(event: KeyboardEvent) {
     const { key } = event, last = options.length - 1
     if (!open) { if (key === 'ArrowDown' || key === 'ArrowUp') { event.preventDefault(); show() } return }
     if (key === 'Tab') { setOpen(false); return }
-    const letter = key.length === 1 && key !== ' ' ? options.findIndex(([, text], n) => n > at && text.toLowerCase().startsWith(key.toLowerCase())) : -1
+    const typing = typed.current.text && Date.now() - typed.current.at < 900
+    const letter = key.length === 1 && (key !== ' ' || typing) && !event.ctrlKey && !event.metaKey && !event.altKey ? find(key) : -1
     const next = key === 'ArrowDown' ? Math.min(last, at + 1) : key === 'ArrowUp' ? Math.max(0, at - 1) : key === 'Home' ? 0 : key === 'End' ? last : letter
     if (next >= 0) { event.preventDefault(); setAt(next) }
     else if (key === 'Enter' || key === ' ') { event.preventDefault(); pick(at) }
