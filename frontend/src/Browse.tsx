@@ -27,12 +27,12 @@ export const productHash = (category: string, id: string) => `#/p/${category.rep
 
 /** category: the open category. product: the open product. listing: the page kept underneath a product,
  *  so going back returns to the same products at the same place. */
-export type Route = { category: string | null; product: string | null; profile: boolean; about: boolean; listing: string | null; scroll: number }
+export type Route = { category: string | null; product: string | null; profile: boolean; about: boolean; cart: boolean; orders: boolean; listing: string | null; scroll: number }
 
 function readRoute(): Omit<Route, 'listing' | 'scroll'> {
   const [, kind, slug, id] = window.location.hash.match(/^#\/(c|p)\/([a-z-]+)(?:\/([0-9a-f]+))?$/) ?? []
   const category = CATEGORIES.find(c => c.key === slug?.replace('-', ' '))?.key ?? null
-  return { category, product: category && kind === 'p' && id ? id : null, profile: window.location.hash === '#/profile', about: window.location.hash === '#/about' }
+  return { category, product: category && kind === 'p' && id ? id : null, profile: window.location.hash === '#/profile', about: window.location.hash === '#/about', cart: window.location.hash === '#/cart', orders: window.location.hash === '#/orders' }
 }
 
 /** The page in the address bar (#/c/laptop, #/p/laptop/<id>), so the browser's Back button works. */
@@ -116,7 +116,7 @@ function shuffled(cards: Card[]): Card[] {
   return placed.sort((a, b) => a.at - b.at).map(p => p.card)
 }
 
-const ItemCard = memo(function ItemCard({ id, card, busy, locked, onAdd }: { id: string; card: Card; busy: boolean; locked: boolean; onAdd: (id: string, card: Card) => void }) {
+const ItemCard = memo(function ItemCard({ id, card, busy, locked, onAdd }: { id: string; card: Card; busy: boolean; locked: boolean; onAdd: (id: string, card: Card, now?: boolean) => void }) {
   const price = priceOf(card), page = productHash(card.from, card.item_id)
   return <li className="item-card">
     <a className="item-link" href={page} title={card.name}>
@@ -126,7 +126,8 @@ const ItemCard = memo(function ItemCard({ id, card, busy, locked, onAdd }: { id:
     <div className="item-body">
       <strong className={price ? undefined : 'no-price'}>{price ? rupees(price) : 'Price not known'}</strong>
       <small>{card.seller}</small>
-      <button className="button" type="button" disabled={locked} aria-label={`Add ${tidy(card.name)} to cart`} onClick={() => onAdd(id, card)}>{busy ? 'Opening…' : 'Add to cart'}</button>
+      <div className="buy-row"><button className="button" type="button" disabled={locked} aria-label={`Add ${tidy(card.name)} to cart`} onClick={() => onAdd(id, card)}>{busy ? 'One moment…' : 'Add to cart'}</button>
+        <button className="link" type="button" disabled={locked} aria-label={`Buy ${tidy(card.name)} now`} onClick={() => onAdd(id, card, true)}>Buy now</button></div>
     </div>
   </li>
 })
@@ -136,7 +137,7 @@ export type Extras = { options?: string; price_rupees?: number }
 export type AddToCart = (category: string, item: BrowseItem, extras?: Extras) => Promise<void>
 
 /** One saved product, shown inside ATLAS. Reads saved products only; it never searches. */
-export function ProductPage({ api, category, id, back, onAdd }: { api: string; category: string; id: string; back: string | null; onAdd: AddToCart }) {
+export function ProductPage({ api, category, id, back, onAdd, onBuy }: { api: string; category: string; id: string; back: string | null; onAdd: AddToCart; onBuy: AddToCart }) {
   const saved = opened.get(category)
   const [data, setData] = useState<CategoryData | null>(saved?.items.some(i => i.item_id === id) ? saved : null)
   const [error, setError] = useState('')
@@ -157,8 +158,9 @@ export function ProductPage({ api, category, id, back, onAdd }: { api: string; c
   async function add(event: FormEvent) {
     event.preventDefault()
     if (!item) return
+    const buying = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'buy'
     setBusy(true)
-    await onAdd(category, item, { options: options.trim() || undefined, price_rupees: known ? undefined : Number(price) })
+    await (buying ? onBuy : onAdd)(category, item, { options: options.trim() || undefined, price_rupees: known ? undefined : Number(price) })
     setBusy(false)
   }
 
@@ -173,7 +175,7 @@ export function ProductPage({ api, category, id, back, onAdd }: { api: string; c
         {known ? <div><p className="total">{rupees(known)}</p>{data?.fetched_at && <p className="note">Price seen {new Date(data.fetched_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })}</p>}</div>
           : <label>Price (₹)<input type="number" required min="1" max="1000000" step="0.01" value={price} onChange={e => setPrice(e.target.value)} /><span>ATLAS does not know this price. Enter the one <a href={item.url} target="_blank" rel="noreferrer">shown at the store</a>.</span></label>}
         <label>Color or size (optional)<input value={options} maxLength={160} onChange={e => setOptions(e.target.value)} /></label>
-        <button className="button" type="submit" disabled={busy}>{busy ? 'Opening…' : 'Add to cart'}</button>
+        <div className="buy-row"><button className="button" type="submit" disabled={busy}>{busy ? 'One moment…' : 'Add to cart'}</button><button className="button quiet" type="submit" value="buy" disabled={busy}>Buy now</button></div>
       </form>
     </div>}
   </section>
@@ -181,7 +183,7 @@ export function ProductPage({ api, category, id, back, onAdd }: { api: string; c
 
 /** An endless page: this category, then saved products from the other categories, then both again reshuffled.
  *  Only opening a category for the first time can search the web. Scrolling never does. */
-export function CategoryPage({ api, category, onAdd }: { api: string; category: string; onAdd: AddToCart }) {
+export function CategoryPage({ api, category, onAdd, onBuy }: { api: string; category: string; onAdd: AddToCart; onBuy: AddToCart }) {
   const info = CATEGORIES.find(c => c.key === category)!
   const [data, setData] = useState<CategoryData | null>(opened.get(category) ?? null)
   const [others, setOthers] = useState<Card[] | null>(null)
@@ -249,12 +251,12 @@ export function CategoryPage({ api, category, onAdd }: { api: string; category: 
   }, [total, shown])
 
   // The parent makes a new function on every render; the cards must not redraw for that.
-  const latest = useRef(onAdd)
-  useEffect(() => { latest.current = onAdd })
-  const add = useCallback(async (id: string, card: Card) => {
+  const latest = useRef({ onAdd, onBuy })
+  useEffect(() => { latest.current = { onAdd, onBuy } })
+  const add = useCallback(async (id: string, card: Card, now = false) => {
     if (priceOf(card) === null) { window.location.hash = productHash(card.from, card.item_id); return } // its page asks for the price
     setAdding(id)
-    await latest.current(card.from, card)
+    await (now ? latest.current.onBuy : latest.current.onAdd)(card.from, card)
     setAdding(null)
   }, [])
 

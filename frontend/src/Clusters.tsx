@@ -37,7 +37,7 @@ function Strip({ title, items }: { title: string; items: Pick[] }) {
 }
 
 /** An opening in the page through which the backdrop shows one of its places (scene.ts). */
-const Vista = ({ view, children }: { view: 'cabin' | 'baubles' | 'home'; children?: string }) => <div className="vista" data-view={view}>{children && <p>{children}</p>}</div>
+const Vista = ({ view }: { view: 'cabin' | 'baubles' | 'home' }) => <div className="vista" data-view={view} />
 
 /** Leans the group under the mouse towards it. */
 function lean(event: PointerEvent) {
@@ -77,6 +77,6 @@ export default function Clusters({ api }: { api: string }) {
     <Strip title="Start 2027 with something new" items={mixed(stock, every, 24, 10_000_000, 5000)} />
     <Vista view="baubles" />
     <div className="clusters">{of('mouse', 'Mice')}{of('keyboard', 'Keyboards')}{of('monitor', 'Monitors', true)}</div>
-    <Vista view="home">See you in 2027.</Vista>
+    <Vista view="home" />
   </div>
 }

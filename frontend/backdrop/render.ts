@@ -2,7 +2,8 @@
 // of the site. Every picture is the average of hundreds of drawings with a slightly different lens position, moon and
 // piece of sky, which gives the soft shadows, natural light and focus of a photograph.
 //
-//   /backdrop/?shot=lantern&w=2200&h=1240&n=300     shots: lantern, valley, baubles
+//   /backdrop/?shot=lantern&w=2200&h=1240&n=300     shots: lantern, eve, valley, baubles. "eve" is the lantern scene again, framed higher
+//   to leave room for products below it.
 //
 // Each shot gives three pictures: "base" (moon and sky), "light" (everything lit by the flame, windows and fairy lights)
 // and a small "mask", whose red, green and blue say how much of that light comes from the flame or windows and from two
@@ -232,6 +233,65 @@ function lantern(x: number, y: number, z: number, turn: number) {
 }
 const waxLit = { value: 0 }
 
+/** The year in brushed gold numerals, standing in the snow. Each digit is drawn as if with a broad pen. */
+function year(width: number, x: number, z: number, turn: number, height: (x: number, z: number) => number) {
+  const satin = shiny({ color: '#b9935a', metalness: 1, roughness: .2 })
+  const pen = (points: THREE.Vector2[], thin: number, thick: number) => {
+    const left: THREE.Vector2[] = [], right: THREE.Vector2[] = []
+    points.forEach((p, i) => {
+      const a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)], d = b.clone().sub(a).normalize()
+      const w = (thin + (thick - thin) * Math.pow(Math.abs(d.y * .94 + d.x * -.34), 1.3)) / 2
+      left.push(new THREE.Vector2(p.x - d.y * w, p.y + d.x * w)); right.push(new THREE.Vector2(p.x + d.y * w, p.y - d.x * w))
+    })
+    return [left, right]
+  }
+  const ring = (n: number, f: (a: number) => THREE.Vector2, from: number, to: number) => Array.from({ length: n + 1 }, (_, i) => f(from + (to - from) * i / n))
+  const bar = (x0: number, y0: number, x1: number, y1: number) => new THREE.Shape([new THREE.Vector2(x0, y0), new THREE.Vector2(x1, y0), new THREE.Vector2(x1, y1), new THREE.Vector2(x0, y1)])
+  const closed = ([l, r]: THREE.Vector2[][]) => new THREE.Shape([...l, ...[...r].reverse()])
+  const two = () => {
+    const bow = ring(40, a => new THREE.Vector2(.31 + Math.cos(a) * .235, .69 + Math.sin(a) * .245), 2.85, -.5), end = bow[bow.length - 1]
+    const tail = new THREE.CubicBezierCurve(end, new THREE.Vector2(.45, .43), new THREE.Vector2(.22, .22), new THREE.Vector2(.075, .06)).getPoints(24).slice(1)
+    return { shapes: [closed(pen([...bow, ...tail], .07, .135)), bar(.03, 0, .62, .095)], w: .64 }
+  }
+  const zero = () => {
+    const outer = new THREE.Shape(ring(72, a => new THREE.Vector2(.36 + Math.cos(a) * .35, .475 + Math.sin(a) * .49), 0, 6.2832).slice(0, -1)), inner = new THREE.Path(ring(72, a => new THREE.Vector2(.36 + Math.cos(a) * .215, .475 + Math.sin(a) * .415), 6.2832, 0).slice(0, -1))
+    outer.holes.push(inner); return { shapes: [outer], w: .72 }
+  }
+  const seven = () => ({ shapes: [bar(.03, .85, .6, .945), closed(pen(new THREE.QuadraticBezierCurve(new THREE.Vector2(.555, .9), new THREE.Vector2(.36, .55), new THREE.Vector2(.21, 0)).getPoints(24), .1, .125))], w: .6 })
+  const digits = [two(), zero(), two(), seven()], gap = .1, whole = digits.reduce((sum, d) => sum + d.w, gap * 3), k = width / whole, depth = .3
+  const group = new THREE.Group(); group.position.set(x, 0, z); group.rotation.y = turn; scene.add(group); group.updateMatrixWorld()
+  let at = -whole / 2
+  digits.forEach(({ shapes, w }, n) => {
+    const g = new THREE.Group(), foot = group.localToWorld(V((at + w / 2) * k, 0, 0))
+    g.position.set((at + w / 2) * k, height(foot.x, foot.z) - .003, 0); g.rotation.set(-.03 + n * .012, [.05, -.04, .03, -.06][n], [.012, -.014, .008, .016][n]); g.scale.setScalar(k); group.add(g)
+    const solid = mergeGeometries(shapes.map(s => new THREE.ExtrudeGeometry(s, { depth, bevelThickness: .022, bevelSize: .018, bevelSegments: 5, curveSegments: 24 }).translate(-w / 2, 0, -depth / 2)))
+    add(solid, satin, 0, 0, 0, g)
+    // Snow that settled on top, thick where the metal is level and none where it is steep
+    const lines = shapes.map(s => s.getPoints(24)), top = (u: number) => { let best = -9; for (const l of lines) for (let i = 0; i < l.length; i++) { const a = l[i], b = l[(i + 1) % l.length]; if ((a.x - u) * (b.x - u) <= 0 && a.x !== b.x) best = Math.max(best, a.y + (b.y - a.y) * (u - a.x) / (b.x - a.x)) } return best }
+    const cap = new THREE.PlaneGeometry(1, 1, 150, 48).rotateX(-Math.PI / 2), p = cap.attributes.position, o = rand(40), deep: number[] = []
+    const surface = (u: number) => [top(u - .005), top(u), top(u + .005)].sort((a, b) => a - b)[1]
+    for (let i = 0; i < p.count; i++) {
+      const u = (p.getX(i) + .5) * w, v = p.getZ(i) * 2, y = surface(u), slope = (surface(u + .014) - surface(u - .014)) / .028
+      const level = y < 0 ? 0 : THREE.MathUtils.smoothstep(1.2 - Math.abs(slope) + noise(u * 9, o) * .5, 0, 1), ends = THREE.MathUtils.smoothstep(Math.min(u, w - u), 0, .07)
+      const thick = level * ends * (.075 + noise(u * 5 + o, v * 1.2) * .055 + noise(u * 13, v * 3, o) * .016) * Math.sqrt(Math.max(0, 1 - Math.pow(Math.abs(v), 2.3)))
+      deep.push(level * ends); p.setXYZ(i, u - w / 2, (y < 0 ? .5 : y) + thick + .016 - Math.pow(Math.abs(v), 6) * .02 - (1 - level * ends) * .045, v * (depth / 2 + .032 + noise(u * 7, o, v) * .014))
+    }
+    // Where the outline drops away there is nothing for snow to lie on, so leave those pieces out
+    const ix = cap.index!, keep: number[] = []
+    for (let i = 0; i < ix.count; i += 3) { const t = [ix.getX(i), ix.getX(i + 1), ix.getX(i + 2)], ys = t.map(q => p.getY(q)); if (Math.max(...ys) - Math.min(...ys) < .07 && Math.min(...t.map(q => deep[q])) > .3) keep.push(...t) }
+    cap.setIndex(keep); cap.computeVertexNormals(); add(cap, snow, 0, 0, 0, g)
+    at += w + gap
+  })
+}
+
+/** A string of tiny lights lying on the snow. */
+function wire(from: number, to: number, count: number, z: (x: number) => number, height: (x: number, z: number) => number) {
+  const p = (x: number) => V(x, height(x, z(x)) + .004, z(x)), sets: THREE.Vector3[][] = [[], []]
+  add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(Array.from({ length: 80 }, (_, i) => p(from + (to - from) * i / 79))), 400, .0008, 5), brass)
+  for (let i = 0; i < count; i++) sets[i % 2].push(p(from + (to - from) * (i + .5) / count).add(V(0, .003, 0)))
+  sets.forEach((points, s) => { bulbsAt(points, SET_A + s, .0028, 26); for (let i = 0; i < 4; i++) lamp(points[Math.floor((i + .5) / 4 * points.length)].clone().add(V(0, .035, .05)), SET_A + s, .0075, .9) })
+}
+
 /** Snowy ground whose detail gets finer towards the camera. */
 function ground(height: (x: number, z: number) => number, near: number, far: number, wide: number, cols: number, rows: number) {
   const g = new THREE.PlaneGeometry(1, 1, cols, rows), p = g.attributes.position
@@ -248,25 +308,28 @@ function ground(height: (x: number, z: number) => number, near: number, far: num
 type Shot = { eye: THREE.Vector3; look: THREE.Vector3; fov: number; focus: number; lens: number; moon: THREE.Vector3; moonlight: number; sky: number; haze: string; fog: number; span: number; mirror: THREE.Vector3; exposure: number; warm: number; shiftX?: number; shiftY?: number }
 let setup: Shot
 
-const blurred = shot !== 'valley'
+const blurred = shot !== 'valley', eve = shot === 'eve'
 const MID = blurred ? [bough(1.1, 80, .042, .008, 1.1, false), bough(.5, 100, .036, .007, 1.1, false)] : [bough(1.1, 120, .036, .006, 1.1, false), bough(.5, 140, .032, .005, 1.1, false)]
 const farKinds = () => blurred ? [bough(1.1, 34, .06, .016, 1.5, false), bough(.5, 42, .055, .015, 1.4, false)] : [bough(1.1, 16, .085, .034, 1.5, false)]
 
-if (shot === 'lantern') {
-  const LX = tall ? 0 : .3
+if (shot === 'lantern' || eve) {
+  const LX = tall ? 0 : .64, LZ = tall ? -.34 : 0, NX = tall ? 0 : .125
   const height = (x: number, z: number) => {
-    const d = Math.hypot(x - LX, z), far = THREE.MathUtils.smoothstep(-z, 2, 10)
+    const d = Math.hypot(x - LX, z - LZ), far = THREE.MathUtils.smoothstep(-z, 2, 10)
     return noise(x * .55 + 3, z * .55) * .16 * Math.min(1, d) + noise(x * 2.1, z * 2.1, 4) * .035 * Math.min(1, d * 2) + noise(x * 9, z * 9, 2) * .006 + noise(x * 31, z * 31, 7) * .0022 + noise(x * 90, z * 90, 3) * .0008 * (1 - far)
-      + far * .25 * (1 + noise(x * .2, z * .2, 8)) - Math.exp(-d * d * 60) * .012
+      + far * .25 * (1 + noise(x * .2, z * .2, 8)) - Math.exp(-d * d * 60) * .012 + (tall ? THREE.MathUtils.smoothstep(-z, .08, .34) * .11 : 0)
   }
   ground(height, 2, -40, 1.6, 640, 520)
-  const flame = lantern(LX, height(LX, 0) - .006, 0, .5)
-  lamp(flame, FLAME, .55, 0, true)
+  const flame = lantern(LX, height(LX, LZ) - .006, LZ, .5)
+  lamp(flame, FLAME, tall ? .4 : .5, 0, true)
   const rest = (dx: number, z: number, r: number, m: THREE.Material, sink: number, tilt: number, bands = false) => { const b = bauble(r, m, bands); b.position.set(LX + dx, height(LX + dx, z) + r * (1 - sink), z); b.rotation.set(tilt * .6, tilt * 2, tilt); scene.add(b) }
-  rest(.215, .13, .042, wineGlass, .3, -1.0); rest(.3, .02, .034, goldSatin, .35, .9); rest(-.19, .1, .036, blackGlass, .3, 1.1, true)
+  if (tall) { rest(.3, .1, .036, wineGlass, .3, -1.0); rest(-.31, .13, .03, blackGlass, .3, 1.1, true) } else { rest(.17, .15, .038, wineGlass, .3, -1.0); rest(.235, .05, .03, goldSatin, .35, .9); rest(-.13, .19, .032, blackGlass, .3, 1.1, true) }
+  year(tall ? .56 : .64, NX, tall ? .02 : -.02, tall ? 0 : .1, height)
+  wire(NX - (tall ? .36 : .5), NX + (tall ? .36 : .36), tall ? 22 : 28, x => (tall ? .15 : .13) + Math.sin(x * 11) * .022 + Math.sin(x * 23 + 1) * .01, height)
+  lamp(V(NX - .35, .5, .6), SET_A, .03); lamp(V(NX + .3, .12, .9), SET_B, .012) // a soft glow from beside the camera, so that the gold is not a silhouette
   // a cut fir branch in the snow
   const cut = bough(.42, 900, .021, .0013, .45, true)
-  for (const [x, z, ry, rz, k] of [[.12, .17, -.35, .05, .8], [-.1, .16, 3.5, .03, .75], [.2, -.04, -.1, .12, .8]]) {
+  for (const [x, z, ry, rz, k] of tall ? [[.2, .16, -.3, .05, .7], [-.2, .18, 3.4, .03, .7]] : [[.08, .19, -.3, .05, .7], [.14, -.04, -.1, .12, .7], [-.86, -.1, 3.3, .04, .9]]) {
     const g = new THREE.Group(); g.position.set(LX + x, height(LX + x, z) + .02, z); g.rotation.set(0, ry, rz); g.scale.setScalar(k); scene.add(g)
     add(cut.green, needleMat, 0, 0, 0, g); if (cut.snow) add(cut.snow, treeSnow, 0, 0, 0, g)
   }
@@ -275,7 +338,7 @@ if (shot === 'lantern') {
   firs(near, MID)
   firs([at(-5.6, -8, 5.5), at(5.4, -7.6, 6), at(-1.6, -12, 6.5), at(3.2, -12, 7), at(-7.5, -13, 8), at(8, -13, 8), at(-4.4, -16, 8.5), at(1.2, -17, 9), at(6, -18, 9), at(-10, -19, 10), at(11, -20, 10)], farKinds())
   near.forEach((t, i) => treeLights(t, 9, [120, 140, 130][i], .026, 6.5))
-  setup = { eye: V(0, .25, 2.3), look: V(0, tall ? .33 : .2, 0), fov: tall ? 34 : 27, focus: 2.28, lens: .026, moon: V(-.75, .55, -.65), moonlight: .55, sky: .034, haze: '#0f1116', fog: .035, span: 13, mirror: V(LX + .2, .16, .16), exposure: 2.1, warm: 1, shiftX: 0, shiftY: 0 }
+  setup = { eye: V(0, .25, 2.3), look: V(0, tall ? .33 : .2, 0), fov: tall ? 34 : 27, focus: 2.28, lens: .026, moon: V(-.75, .55, -.65), moonlight: .55, sky: .034, haze: '#0f1116', fog: .035, span: 13, mirror: V(NX, .14, .22), exposure: 2.1, warm: 1, shiftX: 0, shiftY: eve ? (tall ? -.3 : -.22) : 0 }
 } else if (shot === 'valley') {
   const height = (x: number, z: number) => {
     const d = Math.abs(x - Math.sin(z * .06) * 3), side = THREE.MathUtils.smoothstep(d, 2, 22)
@@ -323,7 +386,7 @@ if (shot === 'lantern') {
   for (let i = 0; i < 105; i++) { const z = -rand(150, 46), s = rand() > .5 ? 1 : -1, x = Math.sin(z * .06) * 3 + s * (rand(1) * (12 - z * .55) + (z > -60 ? 9 : 1.5)); wood2.push(at(x, z, rand(17, 9), 95)) }
   firs(wood2, farKinds())
   treeLights({ ...trees[2], h: 9, w: .262 }, 10, 260, .024, 16)
-  setup = { eye: V(0, height(0, 5) + 1.75, 5), look: V(0, 3.2, -30), fov: tall ? 40 : 27, focus: 34, lens: .03, moon: V(.8, .55, -.1), moonlight: 1.7, sky: .085, haze: '#171a21', fog: .0125, span: 48, mirror: V(HX, 4, HZ + 8), exposure: 2, warm: 1, shiftY: .1 }
+  setup = { eye: V(0, height(0, 5) + 1.75, 5), look: V(0, 3.2, -30), fov: tall ? 40 : 27, focus: 34, lens: .03, moon: V(.8, .55, -.1), moonlight: 1.7, sky: .085, haze: '#171a21', fog: .0125, span: 48, mirror: V(HX, 4, HZ + 8), exposure: 2, warm: 1, shiftY: tall ? .13 : .2 }
 } else {
   const branch = [bough(.75, 1500, .024, .0017, .85, true), bough(.5, 1500, .023, .0017, .8, true)]
   const hang = (i: number, x: number, y: number, z: number, ry: number, rz: number, k = 1) => { const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.set(rand(.3, -.3), ry, rz); g.scale.setScalar(k); scene.add(g); add(branch[i].green, needleMat, 0, 0, 0, g); add(branch[i].snow!, sparkle(treeSnow.clone(), .003, .0015), 0, 0, 0, g) }
@@ -348,10 +411,10 @@ const c = setup, haze = new THREE.Color(c.haze)
 const directional = () => { const l = new THREE.DirectionalLight('#fff', 1), s = l.shadow.camera; l.castShadow = true; l.shadow.mapSize.set(3072, 3072); s.left = s.bottom = -c.span; s.right = s.top = c.span; s.near = 1; s.far = c.span * 6; l.shadow.bias = -.0006; l.shadow.normalBias = c.span * .0009; scene.add(l, l.target); return l }
 const moon = directional(), sky = directional()
 moon.color.set('#dfe4ec'); sky.color.set('#c3cad8')
-const centre = shot === 'valley' ? V(0, 2, -26) : shot === 'lantern' ? V(0, 0, -5) : V(0, 0, -3)
+const centre = shot === 'valley' ? V(0, 2, -26) : shot === 'lantern' || eve ? V(0, 0, -5) : V(0, 0, -3)
 const dome = new THREE.Mesh(new THREE.SphereGeometry(180, 32, 24), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { haze: { value: haze }, moonAt: { value: c.moon.clone().normalize() } },
   vertexShader: 'varying vec3 d; void main(){ d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-  fragmentShader: 'varying vec3 d; uniform vec3 haze, moonAt; void main(){ vec3 n = normalize(d); float up = clamp(n.y, 0., 1.); gl_FragColor = vec4(mix(haze, vec3(.0026, .0028, .0038), pow(up, .42)) + vec3(.72, .78, .9) * .045 * pow(max(dot(n, moonAt), 0.), 7.), 1.); }' }))
+  fragmentShader: 'varying vec3 d; uniform vec3 haze, moonAt; void main(){ vec3 n = normalize(d); float up = clamp(n.y, 0., 1.); gl_FragColor = vec4(mix(haze, vec3(.0026, .0028, .0038), pow(up, .42)) + vec3(.72, .78, .9) * .045 * pow(max(dot(n, moonAt), 0.), 7.), 0.); }' }))
 dome.position.copy(c.eye); scene.add(dome)
 const fog = new THREE.FogExp2(0, c.fog); scene.fog = fog
 
@@ -422,7 +485,7 @@ async function gather(p: number, n: number) {
     run(m, x); const m2 = pass(blur, { a: { value: x.texture }, d: { value: new THREE.Vector2(0, .6 / h) } }); run(m2, y); glares.push(y.texture); from = y.texture
   }
   const joined = target(THREE.HalfFloatType)
-  run(pass('uniform sampler2D a, g1, g2, g3; uniform float k; void main(){ gl_FragColor = vec4(texture2D(a, u).rgb * k * .9 + texture2D(g1, u).rgb * .05 + texture2D(g2, u).rgb * .045 + texture2D(g3, u).rgb * .04, 1.); }', { a: { value: a.texture }, g1: { value: glares[0] }, g2: { value: glares[1] }, g3: { value: glares[2] }, k: { value: 1 / n } }), joined)
+  run(pass('uniform sampler2D a, g1, g2, g3; uniform float k; void main(){ gl_FragColor = vec4(texture2D(a, u).rgb * k * .9 + texture2D(g1, u).rgb * .05 + texture2D(g2, u).rgb * .045 + texture2D(g3, u).rgb * .04, texture2D(a, u).a * k); }', { a: { value: a.texture }, g1: { value: glares[0] }, g2: { value: glares[1] }, g3: { value: glares[2] }, k: { value: 1 / n } }), joined)
   a.dispose()
   return joined.texture
 }
@@ -453,6 +516,11 @@ async function main() {
   renderer.setSize(Math.round(W / 4), Math.round(H / 4), false)
   run(pass(`uniform sampler2D f, a, b; void main(){ vec3 w = vec3(texture2D(f, u).r, texture2D(a, u).r, texture2D(b, u).r) + .0004; gl_FragColor = vec4(w / (w.x + w.y + w.z), 1.); }`, lights), null)
   out.mask = await save(`${shot}-${size}-mask`)
+  if (shot === 'valley') { // white where there is open sky, for the fireworks
+    renderer.setSize(Math.round(W / 2), Math.round(H / 2), false)
+    run(pass('uniform sampler2D a; void main(){ gl_FragColor = vec4(vec3(1. - texture2D(a, u).a), 1.); }', { a: { value: base } }), null)
+    out.sky = await save(`${shot}-${size}-sky`)
+  }
   note.textContent = `done in ${Math.round((performance.now() - start) / 1000)} s ${JSON.stringify(out)}`
   document.title = 'done'; if (SAVE) await fetch(`${SAVE}/${shot}-${size}.txt`, { method: 'POST', body: note.textContent + ` ${Math.round(tris / 1e5) / 10} M triangles, ${gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info')!.UNMASKED_RENDERER_WEBGL)}` })
 }

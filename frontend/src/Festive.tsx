@@ -14,7 +14,7 @@ export function setScene(next: SceneMode) {
 /** Tells the button under the mouse where the light falls on it (--lx, --ly in keys.css). */
 function shine(event: PointerEvent) {
   if (event.pointerType !== 'mouse') return
-  const key = (event.target as Element).closest?.<HTMLElement>('button,.button,.me,.see')
+  const key = (event.target as Element).closest?.<HTMLElement>('button,.button,.see')
   if (!key) return
   const box = key.getBoundingClientRect()
   key.style.setProperty('--lx', `${event.clientX - box.left}px`); key.style.setProperty('--ly', `${event.clientY - box.top}px`)
