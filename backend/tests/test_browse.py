@@ -214,10 +214,31 @@ class BrowseTests(unittest.TestCase):
         self.assertTrue(self.client.get("/api/audit/verify").json()["valid"])
         self.assertIsNone(self.client.get("/api/cart/latest").json()["capture"])  # not an extension capture
 
-    def test_browsed_price_cannot_be_used_for_one_click(self):
-        response = self.propose(self.choose(), simulation_checkout=True)
-        self.assertEqual(response.status_code, 409, response.text)
-        self.assertIn("confirm the price", response.json()["detail"])
+    def test_add_to_cart_uses_the_saved_price_and_still_needs_approval(self):
+        candidate = self.choose()
+        # A price sent by the page is ignored: only the saved one counts.
+        response = self.propose(candidate, simulation_checkout=True, confirmed_price_paise=100)
+        self.assertEqual(response.status_code, 200, response.text)
+        proposal = response.json()
+        self.assertEqual((proposal["policy_status"], proposal["product"]["price_paise"], proposal["product"]["simulation_only"]),
+                         ("pending_review", 129_500, True))
+        with database.database() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM payments").fetchone()[0], 0)
+        paid = self.client.post(f"/api/proposals/{proposal['proposal_id']}/review", json={"action": "approve"}).json()
+        self.assertEqual(paid["status"], "approved")
+
+    def test_add_to_cart_is_blocked_over_the_limit_and_refused_without_a_price(self):
+        candidate = self.choose()
+        with patch.object(self, "mandate", lambda: self.client.post("/api/mandates", json={
+                "max_total_paise": 100_000, "max_per_transaction_paise": 100_000, "duration_days": 30,
+                "approved_sellers": ["www.flipkart.com"]}).json()["mandate_id"]):
+            blocked = self.propose(candidate, simulation_checkout=True).json()
+            self.assertEqual(blocked["policy_status"], "blocked")
+            self.assertIn("OVER_PER_TRANSACTION_LIMIT", blocked["reason_codes"])
+            with database.database() as conn:
+                conn.execute("UPDATE search_candidates SET page_price_paise=NULL")
+                conn.commit()
+            self.assertEqual(self.propose(candidate, simulation_checkout=True).status_code, 409)
 
     def test_a_confirmed_price_reaches_review(self):
         response = self.propose(self.choose(), confirmed_price_paise=130_000, price_checked_by_user=True,

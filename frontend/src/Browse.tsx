@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 export type BrowseItem = { item_id: string; name: string; url: string; seller: string; image_url?: string | null; indicative_price_paise?: number | null }
 type CategoryData = { category: string; items: BrowseItem[]; fetched_at: string | null }
@@ -23,35 +23,51 @@ const WALLET_PAISE = 2_000_000
 const rupees = (paise: number) => `₹${Math.round(paise / 100).toLocaleString('en-IN')}`
 const hashFor = (key: string) => `#/c/${key.replace(' ', '-')}`
 
-function routeCategory(): string | null {
-  const slug = window.location.hash.match(/^#\/c\/([a-z-]+)$/)?.[1]?.replace('-', ' ')
-  return CATEGORIES.some(c => c.key === slug) ? slug! : null
+export const productHash = (category: string, id: string) => `#/p/${category.replace(' ', '-')}/${id}`
+
+/** category: the open category. product: the open product. listing: the page kept underneath a product,
+ *  so going back returns to the same products at the same place. */
+export type Route = { category: string | null; product: string | null; listing: string | null; scroll: number }
+
+function readRoute(): Omit<Route, 'listing' | 'scroll'> {
+  const [, kind, slug, id] = window.location.hash.match(/^#\/(c|p)\/([a-z-]+)(?:\/([0-9a-f]+))?$/) ?? []
+  const category = CATEGORIES.find(c => c.key === slug?.replace('-', ' '))?.key ?? null
+  return { category, product: category && kind === 'p' && id ? id : null }
 }
 
-/** The category in the address bar (#/c/laptop), so the browser's Back button works. */
-export function useBrowseCategory() {
-  const [category, setCategory] = useState(routeCategory)
+/** The page in the address bar (#/c/laptop, #/p/laptop/<id>), so the browser's Back button works. */
+export function useRoute(): Route {
+  const [route, setRoute] = useState<Route>(() => { const now = readRoute(); return { ...now, listing: now.product ? null : now.category, scroll: 0 } })
   useEffect(() => {
-    const update = () => setCategory(routeCategory())
+    window.history.scrollRestoration = 'manual'
+    let left = 0 // where the list was when a product was opened
+    const update = () => {
+      const top = window.scrollY // read before the page changes
+      setRoute(before => {
+        const now = readRoute()
+        if (now.product) { if (!before.product) left = top; return { ...now, listing: before.listing, scroll: 0 } }
+        return { ...now, listing: now.category, scroll: before.product && before.listing === now.category ? left : 0 }
+      })
+    }
     window.addEventListener('hashchange', update)
     return () => window.removeEventListener('hashchange', update)
   }, [])
-  return category
+  return route
 }
 
 function Icon({ path }: { path: string }) {
   return <svg viewBox="0 0 24 24" aria-hidden="true"><path d={path} /></svg>
 }
 
-/** A store photo, or the category's icon when there is none or it does not load. */
 /** Store page titles carry sales text ("Buy … Online at …", "… Price in India"). Display only: the checks use the full title. */
 export function tidy(title: string) {
-  const short = title.replace(/^\s*buy\s+/i, '').replace(/\s*(?:[-|:,]\s*)?(?:Rs\.?\s?[\d,]+\s*)?(?:Price in India|Online at |Online in India|at Best Price|\bat Reliance Digital|- Buy ).*$/i, '').replace(/[\s\-|:,]+$/, '')
+  const short = title.replace(/^\s*(?:amazon\.in\s*:\s*)?(?:buy\s+)?/i, '').replace(/\s*(?:[-|:,]\s*)?(?:Rs\.?\s?[\d,]+\s*)?(?:Price in India|Online at |Online in India|at Best Price|\bat Reliance Digital|- Buy |: Flipkart\.com).*$/i, '').replace(/[\s\-|:,]+$/, '')
   return short.length >= 6 ? short : title
 }
 
 export const iconFor = (category: string) => (CATEGORIES.find(c => c.key === category) ?? CATEGORIES[0]).icon
 
+/** A store photo, or the category's icon when there is none or it does not load. */
 export function Photo({ url, icon, lazy }: { url?: string | null; icon: string; lazy?: boolean }) {
   const [failed, setFailed] = useState(false)
   if (!url || failed) return <span className="photo photo-icon"><Icon path={icon} /></span>
@@ -109,22 +125,72 @@ function shuffled(cards: Card[]): Card[] {
   return placed.sort((a, b) => a.at - b.at).map(p => p.card)
 }
 
-const ItemCard = memo(function ItemCard({ id, card, busy, locked, onChoose }: { id: string; card: Card; busy: boolean; locked: boolean; onChoose: (id: string, card: Card) => void }) {
-  const price = priceOf(card)
+const ItemCard = memo(function ItemCard({ id, card, busy, locked, onAdd }: { id: string; card: Card; busy: boolean; locked: boolean; onAdd: (id: string, card: Card) => void }) {
+  const price = priceOf(card), page = productHash(card.from, card.item_id)
   return <li className="item-card">
-    <Photo url={card.image_url} icon={iconFor(card.from)} lazy />
+    <a className="item-link" href={page} title={card.name}>
+      <Photo url={card.image_url} icon={iconFor(card.from)} lazy />
+      <h3>{tidy(card.name)}</h3>
+    </a>
     <div className="item-body">
-      <h3 title={card.name}><a href={card.url} target="_blank" rel="noreferrer">{tidy(card.name)}</a></h3>
-      <strong className={price ? undefined : 'no-price'}>{price ? rupees(price) : 'See price at store'}</strong>
+      <strong className={price ? undefined : 'no-price'}>{price ? rupees(price) : 'Price not known'}</strong>
       <small>{card.seller}</small>
-      <button className="button" type="button" disabled={locked} aria-label={`Choose ${card.name}`} onClick={() => onChoose(id, card)}>{busy ? 'Opening…' : 'Choose'}</button>
+      <button className="button" type="button" disabled={locked} aria-label={`Add ${tidy(card.name)} to cart`} onClick={() => onAdd(id, card)}>{busy ? 'Opening…' : 'Add to cart'}</button>
     </div>
   </li>
 })
 
+/** price_rupees is only given for a product whose price ATLAS does not know. */
+export type Extras = { options?: string; price_rupees?: number }
+export type AddToCart = (category: string, item: BrowseItem, extras?: Extras) => Promise<void>
+
+/** One saved product, shown inside ATLAS. Reads saved products only; it never searches. */
+export function ProductPage({ api, category, id, back, onAdd }: { api: string; category: string; id: string; back: string | null; onAdd: AddToCart }) {
+  const saved = opened.get(category)
+  const [data, setData] = useState<CategoryData | null>(saved?.items.some(i => i.item_id === id) ? saved : null)
+  const [error, setError] = useState('')
+  const [options, setOptions] = useState('')
+  const [price, setPrice] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (data) return
+    fetch(`${api}/browse/${encodeURIComponent(category)}?saved_only=true`).then(async r => {
+      if (!r.ok) throw new Error('This product could not be loaded.')
+      setData(await r.json())
+    }).catch(e => setError(e instanceof TypeError ? 'ATLAS is not running. Start it, then reload this page.' : e.message))
+  }, [api, category, data])
+  const item = data?.items.find(i => i.item_id === id)
+  const parent = CATEGORIES.find(c => c.key === (back ?? category))!
+  const known = item && priceOf(item)
+
+  async function add(event: FormEvent) {
+    event.preventDefault()
+    if (!item) return
+    setBusy(true)
+    await onAdd(category, item, { options: options.trim() || undefined, price_rupees: known ? undefined : Number(price) })
+    setBusy(false)
+  }
+
+  return <section className="product">
+    <a href={hashFor(parent.key)}>Back to {parent.label.toLowerCase()}</a>
+    {error && <p className="warning" role="alert">{error}</p>}
+    {data && !item && <p>This product is no longer in the list.</p>}
+    {item && <div className="checkout">
+      <Photo url={item.image_url} icon={iconFor(category)} />
+      <form className="checkout-body confirm" onSubmit={add}>
+        <div><h1>{tidy(item.name)}</h1><p className="note">{item.seller}</p></div>
+        {known ? <div><p className="total">{rupees(known)}</p>{data?.fetched_at && <p className="note">Price seen {new Date(data.fetched_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })}</p>}</div>
+          : <label>Price (₹)<input type="number" required min="1" max="1000000" step="0.01" value={price} onChange={e => setPrice(e.target.value)} /><span>ATLAS does not know this price. Enter the one <a href={item.url} target="_blank" rel="noreferrer">shown at the store</a>.</span></label>}
+        <label>Color or size (optional)<input value={options} maxLength={160} onChange={e => setOptions(e.target.value)} /></label>
+        <button className="button" type="submit" disabled={busy}>{busy ? 'Opening…' : 'Add to cart'}</button>
+      </form>
+    </div>}
+  </section>
+}
+
 /** An endless page: this category, then saved products from the other categories, then both again reshuffled.
  *  Only opening a category for the first time can search the web. Scrolling never does. */
-export function CategoryPage({ api, category, onChoose }: { api: string; category: string; onChoose: (category: string, item: BrowseItem) => Promise<string | null> }) {
+export function CategoryPage({ api, category, onAdd }: { api: string; category: string; onAdd: AddToCart }) {
   const info = CATEGORIES.find(c => c.key === category)!
   const [data, setData] = useState<CategoryData | null>(opened.get(category) ?? null)
   const [others, setOthers] = useState<Card[] | null>(null)
@@ -134,8 +200,7 @@ export function CategoryPage({ api, category, onChoose }: { api: string; categor
   const [attempt, setAttempt] = useState(0)
   const [sort, setSort] = useState('mixed')
   const [walletOnly, setWalletOnly] = useState(false)
-  const [choosing, setChoosing] = useState<string | null>(null)
-  const [chooseError, setChooseError] = useState('')
+  const [adding, setAdding] = useState<string | null>(null)
   const end = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -192,11 +257,15 @@ export function CategoryPage({ api, category, onChoose }: { api: string; categor
     return () => watcher.disconnect()
   }, [total, shown])
 
-  const choose = useCallback(async (id: string, card: Card) => {
-    setChoosing(id); setChooseError('')
-    const problem = await onChoose(card.from, card)
-    if (problem) { setChooseError(problem); setChoosing(null) }
-  }, [onChoose])
+  // The parent makes a new function on every render; the cards must not redraw for that.
+  const latest = useRef(onAdd)
+  useEffect(() => { latest.current = onAdd })
+  const add = useCallback(async (id: string, card: Card) => {
+    if (priceOf(card) === null) { window.location.hash = productHash(card.from, card.item_id); return } // its page asks for the price
+    setAdding(id)
+    await latest.current(card.from, card)
+    setAdding(null)
+  }, [])
 
   let left = shown
   return <section className="browse" aria-labelledby="browse-title">
@@ -208,7 +277,6 @@ export function CategoryPage({ api, category, onChoose }: { api: string; categor
         <label className="browse-sort">Sort by <select value={sort} onChange={e => { setSort(e.target.value); setShown(BATCH) }}><option value="mixed">Mixed</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option></select></label>
       </div>}
     </div>
-    {chooseError && <p className="warning" role="alert">{chooseError}</p>}
     {!data && !error && <div className="item-grid" role="status" aria-label={`Loading ${info.label}`}>{Array.from({ length: 8 }, (_, i) => <div className="item-card item-loading" key={i} />)}</div>}
     {!data && error && <div className="browse-empty"><b>{info.label} could not be loaded</b><p>{error}</p><button className="button" type="button" onClick={() => setAttempt(n => n + 1)}>Try again</button></div>}
     {data && !own.some(fits) && <div className="browse-empty"><b>{walletOnly ? `No ${info.label.toLowerCase()} under ₹20,000` : `No ${info.label.toLowerCase()} to show right now`}</b><p>{walletOnly ? 'Untick the filter to see every product.' : 'Ask for a product in the chat instead.'}</p></div>}
@@ -219,7 +287,7 @@ export function CategoryPage({ api, category, onChoose }: { api: string; categor
         {section.title && <h2 className="browse-next">{section.title}</h2>}
         <ul className="item-grid">{cards.map(card => {
           const id = `${n}-${card.item_id}`
-          return <ItemCard key={id} id={id} card={card} busy={choosing === id} locked={choosing !== null} onChoose={choose} />
+          return <ItemCard key={id} id={id} card={card} busy={adding === id} locked={adding !== null} onAdd={add} />
         })}</ul>
       </div>
     })}

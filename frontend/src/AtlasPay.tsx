@@ -12,7 +12,8 @@ export type PayResult = { status: string; message: string; simulated_transaction
 
 export type AtlasPayView =
   | { kind: 'wallet' }
-  | { kind: 'mandate'; draft: MandateDraft }
+  | { kind: 'mandate'; draft: MandateDraft; why?: string }
+  | { kind: 'message'; text: string }
   | { kind: 'pay'; request: PayRequest }
 
 type Props = {
@@ -24,6 +25,8 @@ type Props = {
   onApproveMandate: (draft: MandateDraft) => Promise<PayMandate | null>
   onPay: (action: 'approve' | 'reject') => Promise<PayResult | null>
   onRevoke: () => Promise<void>
+  /** Given when a larger limit would allow the blocked purchase. */
+  raise?: { label: string; open: () => void }
   hasProfile: boolean
   onDeleteProfile: () => void
 }
@@ -53,7 +56,7 @@ function entryLabel(entry: PayLedgerEntry) {
   return { text: entry.entry_type === 'SIMULATED_INITIAL_CREDIT' ? 'Demo money added' : 'Received', amount: `+${inr(entry.amount_paise)}`, tone: 'in' }
 }
 
-export default function AtlasPay({ view, wallet, ledger, mandate, onClose, onApproveMandate, onPay, onRevoke, hasProfile, onDeleteProfile }: Props) {
+export default function AtlasPay({ view, wallet, ledger, mandate, onClose, onApproveMandate, onPay, onRevoke, hasProfile, onDeleteProfile, raise }: Props) {
   const [stage, setStage] = useState<'review' | 'working' | 'done'>('review')
   const [doneMandate, setDoneMandate] = useState<PayMandate | null>(null)
   const [payResult, setPayResult] = useState<PayResult | null>(null)
@@ -77,6 +80,7 @@ export default function AtlasPay({ view, wallet, ledger, mandate, onClose, onApp
     box.current?.focus()
     return () => before?.focus?.()
   }, [])
+  const blocked = view.kind === 'pay' && view.request.policy_status === 'blocked'
   const working = stage === 'working'
   const date = (value: string) => new Date(value).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })
 
@@ -84,7 +88,7 @@ export default function AtlasPay({ view, wallet, ledger, mandate, onClose, onApp
     <div ref={box} tabIndex={-1} className="ap-window" role="dialog" aria-modal="true" aria-label="ATLAS Pay" onKeyDown={event => { if (event.key === 'Escape' && !working) onClose() }}>
       <aside className="ap-left">
         <div className="ap-brand">ATLAS Pay</div>
-        {view.kind === 'pay' ? <div><p className="ap-kicker">Pay</p><p className="ap-payee">{view.request.seller_label ?? view.request.seller}</p><div className="ap-amount">{inr(view.request.price_paise)}</div><p className="ap-for">{view.request.product_name}</p>{view.request.selected_options && <small>{view.request.selected_options}</small>}</div>
+        {view.kind === 'pay' ? <div><p className="ap-kicker">Pay</p><p className="ap-payee">{view.request.seller_label ?? view.request.seller}</p><div className="ap-amount">{inr(view.request.price_paise)}</div><p className="ap-for">{view.request.product_name}</p>{view.request.selected_options && !view.request.selected_options.startsWith('Options not selected') && <small>{view.request.selected_options}</small>}</div>
           : view.kind === 'mandate' ? <div><p className="ap-kicker">ATLAS can spend up to</p><div className="ap-amount">{inr(view.draft.max_total_paise)}</div></div>
             : <div><p className="ap-kicker">Balance</p><div className="ap-amount">{inr(wallet?.balance_paise ?? 0)}</div><small>{inr(wallet?.available_paise ?? 0)} available</small></div>}
         <small>Demo money. Not UPI, and never asks for a PIN.</small>
@@ -113,6 +117,7 @@ export default function AtlasPay({ view, wallet, ledger, mandate, onClose, onApp
 
         {view.kind === 'mandate' && stage !== 'done' && <>
           <h2>Approve this limit?</h2>
+          {view.why && <p className="ap-why">{view.why}</p>}
           <div className="ap-rows">
             <div><span>In total</span><b>{inr(view.draft.max_total_paise)}</b></div>
             <div><span>Per item</span><b>{inr(view.draft.max_per_transaction_paise)}</b></div>
@@ -130,14 +135,22 @@ export default function AtlasPay({ view, wallet, ledger, mandate, onClose, onApp
           <button className="button" type="button" onClick={onClose}>Done</button>
         </div>}
 
-        {view.kind === 'pay' && stage !== 'done' && <>
+        {view.kind === 'message' && <div className="ap-done"><h2>Not added</h2><p>{view.text}</p><button className="button" type="button" onClick={onClose}>Close</button></div>}
+
+        {view.kind === 'pay' && blocked && <>
+          <h2>ATLAS blocked this purchase</h2>
+          <ul className="warning">{[...new Set(view.request.reason_codes.map(humanize))].map(reason => <li key={reason}>{reason}</li>)}</ul>
+          <div className="ap-actions"><button className="button quiet" type="button" onClick={onClose}>Close</button>{raise && <button className="button" type="button" onClick={raise.open}>{raise.label}</button>}</div>
+        </>}
+
+        {view.kind === 'pay' && !blocked && stage !== 'done' && <>
           <h2>Confirm payment</h2>
           {mandate && <div className="ap-rows">
             <div><span>Within your limit per item</span><b>{inr(mandate.max_per_transaction_paise)}</b></div>
             <div><span>Left after this</span><b>{inr(Math.max(0, mandate.max_total_paise - mandate.amount_spent_paise - view.request.price_paise))}</b></div>
           </div>}
           <p className="ap-muted">ATLAS checks the seller, your limits and your request again when you pay.</p>
-          {view.request.simulation_only && <p className="warning">This price came from a search preview and was not checked at the store.</p>}
+          {view.request.simulation_only && <p className="warning">This price was not checked at the store today.</p>}
           {failure && <p className="warning" role="alert">{failure}</p>}
           <div className="ap-actions"><button className="button quiet" type="button" disabled={working} onClick={() => pay('reject')}>Decline</button><button className="button" type="button" disabled={working} onClick={() => pay('approve')}>{working ? 'Paying…' : `Pay ${inr(view.request.price_paise)}`}</button></div>
         </>}

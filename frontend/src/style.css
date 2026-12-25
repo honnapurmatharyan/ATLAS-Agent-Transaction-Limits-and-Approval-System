@@ -65,6 +65,9 @@ a{color:var(--gold);text-underline-offset:3px}
 .note{color:var(--ash);display:grid;gap:10px;justify-items:start}
 .total{font-size:36px;font-weight:500;letter-spacing:-.02em;line-height:1;color:var(--gold)}
 
+.product{padding:32px 0 96px}.product .checkout{margin-top:20px}.product .confirm{margin-top:0;align-content:center}
+.product h1{font:400 28px/1.25 var(--display);overflow-wrap:anywhere}.product .checkout>.photo{min-height:420px}.product .note{margin-top:8px}.confirm label span{font-size:14px}
+
 /* Products */
 .photo{display:grid;place-items:center;aspect-ratio:1/.9;padding:16px;background:var(--photo);overflow:hidden}
 .photo img{width:100%;height:100%;min-height:0;object-fit:contain;mix-blend-mode:multiply}
@@ -82,9 +85,9 @@ a{color:var(--gold);text-underline-offset:3px}
 .browse-next{margin:64px 0 24px}
 .item-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
 .item-card{display:flex;flex-direction:column;background:var(--panel);border-radius:8px;overflow:hidden}
-.item-body{display:flex;flex-direction:column;flex:1;padding:16px}
-.item-body h3{font-weight:400;font-size:15px;line-height:1.45;margin-bottom:12px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.item-body h3 a{color:var(--bone);text-decoration:none}.item-body h3 a:hover{text-decoration:underline}
+.item-link{flex:1;color:var(--bone);text-decoration:none}.item-link:hover h3{text-decoration:underline}
+.item-body{display:flex;flex-direction:column;padding:0 16px 16px}
+.item-card h3{margin:16px 16px 12px;font-weight:400;font-size:15px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .item-body strong{margin-top:auto;color:var(--gold);font-size:19px;font-weight:500;line-height:1.3}.item-body strong.no-price{color:var(--ash);font-size:15px;font-weight:400}
 .item-body small{color:var(--ash);font-size:14px;margin:2px 0 14px}
 .item-body .button{align-self:start}
@@ -105,14 +108,14 @@ footer{margin-top:88px;padding:22px 0 104px;border-top:1px solid var(--line);col
 .chat-you{align-self:flex-end;max-width:85%;padding:9px 14px;background:var(--wine);border-radius:14px 14px 2px 14px;overflow-wrap:anywhere}
 .chat-atlas{display:grid;gap:12px}.chat-atlas>*{min-width:0}
 .chat-atlas ul{display:grid;gap:8px}
-.chat-item{display:grid;grid-template-columns:76px minmax(0,1fr);align-items:center;gap:14px;width:100%;padding:0;text-align:left;background:var(--raised);border:1px solid transparent;border-radius:8px;overflow:hidden}
-.chat-item:hover:not(:disabled){border-color:var(--gold)}.chat-item .photo{height:84px;aspect-ratio:auto;padding:8px}
+.chat-item{display:grid;grid-template-columns:76px minmax(0,1fr);align-items:center;gap:14px;width:100%;padding:0;color:var(--bone);text-decoration:none;background:var(--raised);border:1px solid transparent;border-radius:8px;overflow:hidden}
+.chat-item:hover{border-color:var(--gold)}.chat-item .photo{height:84px;aspect-ratio:auto;padding:8px}
 .chat-item>span:last-child{padding:8px 12px 8px 0}
 .chat-item b{font-weight:400;font-size:14px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .chat-item b+span,.chat-web>div:not(.chat-row){display:flex;align-items:baseline;gap:10px;margin-top:4px}
 .chat strong{color:var(--gold);font-weight:500}.chat small{color:var(--ash);font-size:13px}
 .chat-web{display:grid;gap:4px;padding:12px 14px;background:var(--raised);border-radius:8px;overflow-wrap:anywhere}
-.chat-web>a{color:var(--bone);font-size:14px;line-height:1.4}.chat-web>p{font-size:14px;color:var(--ash)}.chat-web>p.warning{color:var(--rose)}
+.chat-web>b{font-weight:400;font-size:14px;line-height:1.4}.chat-web>p{font-size:14px;color:var(--ash)}.chat-web>p.warning{color:var(--rose)}
 .chat-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px}.chat-web .chat-row{margin-top:6px}.chat-web .button{padding:7px 16px;font-size:14px}
 .chat-busy{color:var(--ash)}
 .chat-form{display:flex;align-items:center;gap:6px;padding:12px;border-top:1px solid var(--line)}
@@ -140,15 +143,16 @@ footer{margin-top:88px;padding:22px 0 104px;border-top:1px solid var(--line);col
 .ap-meter{height:4px;margin:12px 0 18px;background:var(--raised);border-radius:2px;overflow:hidden}.ap-meter i{display:block;height:100%;background:var(--gold)}
 .ap-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:auto;padding-top:24px}.ap-actions .button:last-child{flex:1}
 .ap-right .warning{margin-top:12px}.ap-right .ap-muted{margin-top:12px}
+.ap-why{margin-bottom:10px}.ap-right ul.warning{padding-left:18px;list-style:disc;display:grid;gap:6px}
 .ap-done{display:grid;gap:10px;align-content:start}.ap-done .button{justify-self:start;margin-top:14px}
 .ap-profile{margin-top:20px;padding-top:14px;border-top:1px solid var(--line);color:var(--ash)}
 
 @media(max-width:1000px){.cat-grid{grid-template-columns:repeat(4,1fr)}.item-grid{grid-template-columns:repeat(3,1fr)}}
 @media(max-width:760px){
   .top,.page,.cat-bar{padding-left:16px;padding-right:16px}
-  .limit{padding:44px 0 48px}.checkout{grid-template-columns:1fr;margin-bottom:48px}.checkout>.photo{min-height:0;height:200px;padding:16px}.checkout-body{padding:20px 16px}
+  .limit{padding:44px 0 48px}.checkout{grid-template-columns:1fr;margin-bottom:48px}.checkout>.photo,.product .checkout>.photo{min-height:0;height:240px;padding:16px}.product h1{font-size:22px}.checkout-body{padding:20px 16px}
   .cat-grid{grid-template-columns:repeat(3,1fr);gap:20px 10px}.item-grid{grid-template-columns:repeat(2,1fr);gap:10px}
-  .item-body{padding:12px}.photo{padding:10px}.browse{padding-top:28px}
+  .item-body{padding:0 12px 12px}.item-card h3{margin:12px 12px 10px}.photo{padding:10px}.browse{padding-top:28px}
   .chat-open{right:16px;bottom:16px;padding:16px}.chat-open span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.chat-open svg{width:26px;height:26px}
   .chat{inset:auto 0 0 0;width:100%;height:min(88dvh,720px);border-radius:16px 16px 0 0;border-width:1px 0 0}
   .ap-backdrop{padding:0;place-items:end stretch}.ap-window{grid-template-columns:1fr;max-height:94dvh;border-radius:16px 16px 0 0}

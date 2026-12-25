@@ -2,7 +2,7 @@
 // the web only when nothing saved fits or the user asks. The AI is used only when the user presses
 // "Let AI choose", because free AI requests are limited. The chat finds products; it cannot pay.
 import { type FormEvent, useEffect, useRef, useState } from 'react'
-import { type BrowseItem, Photo, iconFor, tidy } from './Browse'
+import { type BrowseItem, Photo, iconFor, productHash, tidy } from './Browse'
 import type { Need, SearchCandidate } from './App'
 
 type FoundItem = BrowseItem & { category: string }
@@ -32,11 +32,10 @@ function describe(reading: Reading, total: number, noun: [string, string] = ['ma
   return `${total} ${noun[total === 1 ? 0 : 1]}${words ? ` for ${words}` : ''}${limit}.`
 }
 
-export default function Chat({ api, walletRupees, canQuickBuy, onChooseSaved, onChooseWeb, onQuickBuy }: {
+export default function Chat({ api, walletRupees, canQuickBuy, onChooseWeb, onQuickBuy }: {
   api: string
   walletRupees: number
   canQuickBuy: (item: SearchCandidate) => boolean
-  onChooseSaved: (category: string, item: BrowseItem) => Promise<string | null>
   onChooseWeb: (item: SearchCandidate, need: Need) => void
   onQuickBuy: (item: SearchCandidate, need: Need) => void
 }) {
@@ -135,14 +134,6 @@ export default function Chat({ api, walletRupees, canQuickBuy, onChooseSaved, on
     finally { setBusy('') }
   }
 
-  async function chooseSaved(item: FoundItem) {
-    if (busy) return
-    setBusy('Opening')
-    const problem = await onChooseSaved(item.category, item)
-    setBusy('')
-    if (problem) add({ from: 'atlas', text: problem }); else setOpen(false)
-  }
-
   const more = (message: Message, count: number) => count > FIRST && !expanded.includes(message.id)
     && <button className="link" type="button" onClick={() => setExpanded(list => [...list, message.id])}>Show {count - FIRST} more</button>
   const shown = <T,>(message: Message, list: T[]) => expanded.includes(message.id) ? list : list.slice(0, FIRST)
@@ -160,19 +151,18 @@ export default function Chat({ api, walletRupees, canQuickBuy, onChooseSaved, on
           {message.photo && <div className="chat-row"><button className="button" type="button" onClick={() => readPhoto(message)}>Send photo</button><button className="link" type="button" onClick={() => change(message.id, { photo: undefined, text: 'Photo not sent.' })}>Cancel</button></div>}
           {message.similar && <div className="chat-row"><button className="button" type="button" disabled={!!busy} onClick={() => ask(message.similar!)}>Find similar</button></div>}
           {message.items && <ul>{shown(message, message.items).map(item => <li key={item.item_id}>
-            <button className="chat-item" type="button" disabled={!!busy} onClick={() => chooseSaved(item)}>
+            <a className="chat-item" href={productHash(item.category, item.item_id)} onClick={() => setOpen(false)}>
               <Photo url={item.image_url} icon={iconFor(item.category)} />
-              <span><b>{tidy(item.name)}</b><span>{item.indicative_price_paise ? <strong>{price(item.indicative_price_paise)}</strong> : <small>See price at store</small>}<small>{item.seller}</small></span></span>
-            </button>
+              <span><b>{tidy(item.name)}</b><span>{item.indicative_price_paise ? <strong>{price(item.indicative_price_paise)}</strong> : <small>Price not known</small>}<small>{item.seller}</small></span></span>
+            </a>
           </li>)}</ul>}
           {message.web && <ul>{shown(message, message.web.candidates).map(item => <li className="chat-web" key={item.candidate_id}>
-            <a href={item.url} target="_blank" rel="noreferrer">{tidy(item.title)}</a>
+            <b>{tidy(item.title)}</b>
             {item.agent_reason && <p>{item.agent_reason}</p>}
-            <div>{item.indicative_price_paise ? <strong>{price(item.indicative_price_paise)}</strong> : <small>See price at store</small>}<small>{item.allowlisted_site}</small></div>
-            {item.seller_trust === 'unknown' && <p className="warning">Unknown seller. Check this site yourself first.</p>}
+            <div>{item.indicative_price_paise ? <strong>{price(item.indicative_price_paise)}</strong> : <small>Price not known</small>}<small>{item.allowlisted_site}</small></div>
+            {item.seller_trust === 'unknown' && <p className="warning">Unknown seller</p>}
             <div className="chat-row">
-              <button className="button" type="button" onClick={() => { onChooseWeb(item, message.web!.need); setOpen(false) }}>Choose</button>
-              {canQuickBuy(item) && <button className="link" type="button" onClick={() => { onQuickBuy(item, message.web!.need); setOpen(false) }}>Buy at this price</button>}
+              <button className="button" type="button" onClick={() => { (canQuickBuy(item) ? onQuickBuy : onChooseWeb)(item, message.web!.need); setOpen(false) }}>Add to cart</button>
             </div>
           </li>)}</ul>}
           {(message.items || message.web) && <div className="chat-row">

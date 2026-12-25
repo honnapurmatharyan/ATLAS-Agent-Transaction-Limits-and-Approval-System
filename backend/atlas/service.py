@@ -168,13 +168,12 @@ class AtlasService:
                     conn.rollback()
                     raise ValueError("This seller is blocked as unsafe or a look-alike, or its address changed. Search again.")
                 candidate_trust = seller_tier(candidate["source_domain"])
-                if payload.simulation_checkout and candidate["capture_source"] == "browse":
-                    conn.rollback()
-                    raise ValueError("Prices shown while browsing may be days old. Open the store page and confirm the price first.")
+                # A browsed product was already checked to be one product's page, and its price is the saved one.
+                browsed = candidate["capture_source"] == "browse"
                 if payload.simulation_checkout and candidate_trust != "trusted":
                     conn.rollback()
                     raise ValueError("One-click simulation is only available for trusted sellers. Use manual review for this seller.")
-                if payload.simulation_checkout and looks_like_listing_page(candidate["title"], candidate["url"]):
+                if payload.simulation_checkout and not browsed and looks_like_listing_page(candidate["title"], candidate["url"]):
                     conn.rollback()
                     raise ValueError("This page lists many products or reviews them, so it has no single price. "
                                      "Open it, choose one product, and use manual review.")
@@ -195,10 +194,10 @@ class AtlasService:
                     product_price = inspection.price_paise
                 else:
                     if payload.simulation_checkout:
-                        product_price = listing_price_paise(candidate["url"], candidate["snippet"])
+                        product_price = candidate["page_price_paise"] if browsed else listing_price_paise(candidate["url"], candidate["snippet"])
                         if product_price is None:
                             conn.rollback()
-                            raise ValueError("No INR price was found in this search preview. Open the India store and use the manual cart flow.")
+                            raise ValueError("ATLAS does not know this product's price. Enter the price shown at the store.")
                     else:
                         if payload.confirmed_price_paise is None:
                             conn.rollback()

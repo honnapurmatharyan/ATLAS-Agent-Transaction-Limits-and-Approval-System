@@ -9,8 +9,8 @@ in SQLite and shared by every visit, so opening a category is instant and costs 
 
 Saved products are display data, not search candidates: they have no candidate id and cannot
 be proposed or paid. choose_item() turns one into a short-lived candidate, marked
-capture_source='browse'. Because its preview price may be days old, the service refuses
-one-click simulation for it: the user must open the store page and confirm price and options.
+capture_source='browse', that carries the saved price. That price may be days old, so it is used
+only for the fake-money simulation and is shown to the user as not checked today.
 """
 from __future__ import annotations
 
@@ -344,10 +344,10 @@ def choose_item(category: str, item_id: str) -> dict:
     with database() as conn:
         conn.execute("BEGIN IMMEDIATE")
         conn.execute(
-            """INSERT INTO search_candidates(candidate_id,title,url,source_domain,snippet,created_at,expires_at,capture_source)
-            VALUES (?,?,?,?,?,?,?,'browse')""",
+            """INSERT INTO search_candidates(candidate_id,title,url,source_domain,snippet,created_at,expires_at,capture_source,page_price_paise)
+            VALUES (?,?,?,?,?,?,?,'browse',?)""",
             (candidate_id, item["title"], item["url"], assessment.host, item["snippet"], created.isoformat(),
-             (created + CHOSEN_TTL).isoformat()),
+             (created + CHOSEN_TTL).isoformat(), item["indicative_price_paise"]),
         )
         append_audit_event(conn, "browse_item_chosen", None, None, "chosen",
                            {"candidate_id": candidate_id, "category": key, "source_domain": assessment.host})

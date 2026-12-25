@@ -85,7 +85,7 @@ class IntentBindingTests(unittest.TestCase):
 
     def test_one_click_simulation_rejects_preview_without_inr_price(self):
         candidate_id = self.add_live_candidate(snippet="Backpack listed at $25")
-        with self.assertRaisesRegex(ValueError, "No INR price was found"):
+        with self.assertRaisesRegex(ValueError, "does not know this product's price"):
             self.service.create_proposal(PurchaseRequest(
                 mandate_id=self.mandate.mandate_id,
                 request="Find a black backpack with laptop compartment",
