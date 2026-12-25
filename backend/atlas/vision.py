@@ -4,7 +4,8 @@ from __future__ import annotations
 import base64
 import json
 import os
-from urllib.error import HTTPError, URLError
+import re
+from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from .categories import CATEGORIES
@@ -22,8 +23,14 @@ class VisionProviderError(RuntimeError):
 # A current stable model from https://ai.google.dev/gemini-api/docs/models (checked December 2026).
 # Override with GEMINI_MODEL in backend/.env.
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+# Asked when the first model is busy, over its free limit or slow. Override with GEMINI_BACKUP_MODEL.
+DEFAULT_BACKUP_MODEL = "gemini-3.5-flash-lite"
+FIRST_TIMEOUT_SECONDS, BACKUP_TIMEOUT_SECONDS = 12, 20
 INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 API_REVISION = "2026-05-20"
+
+
+FAILED = "The photo could not be read just now. Try again in a minute, or describe the product in words."
 
 
 def _extract_output_text(response: dict) -> str:
@@ -58,8 +65,9 @@ def analyze_reference_image(image_bytes: bytes, mime_type: str, user_request: st
         raise VisionConfigurationError("Image analysis is not configured. Add GEMINI_API_KEY to backend/.env, or remove the image to continue with text only.")
 
     model = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip()
-    if not model or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._" for char in model):
-        raise VisionConfigurationError("GEMINI_MODEL has an invalid value.")
+    backup = os.getenv("GEMINI_BACKUP_MODEL", DEFAULT_BACKUP_MODEL).strip()
+    if any(not re.fullmatch(r"[A-Za-z0-9._-]+", name) for name in (model, backup)):
+        raise VisionConfigurationError("GEMINI_MODEL or GEMINI_BACKUP_MODEL has an invalid value.")
 
     prompt = (
         "You are a visual product preference extractor for a shopping assistant. "
@@ -81,18 +89,30 @@ def analyze_reference_image(image_bytes: bytes, mime_type: str, user_request: st
         "required": ["category", "color", "style", "features", "visual_summary", "confidence"],
         "additionalProperties": False,
     }
-    body = json.dumps({
-        "model": model,
+    question = {
         "input": [
             {"type": "text", "text": prompt},
             {"type": "image", "data": base64.b64encode(image_bytes).decode("ascii"), "mime_type": mime_type},
         ],
         "response_format": {"type": "text", "mime_type": "application/json", "schema": schema},
-    }).encode("utf-8")
+    }
+    try:
+        return _ask(model, question, api_key, FIRST_TIMEOUT_SECONDS)
+    except (URLError, TimeoutError) as exc:  # HTTPError is a URLError with a status
+        if backup == model or getattr(exc, "code", 503) not in (429, 500, 502, 503, 504):
+            raise VisionProviderError(FAILED) from exc
+    except ValueError as exc:
+        raise VisionProviderError(FAILED) from exc
+    try:
+        return _ask(backup, question, api_key, BACKUP_TIMEOUT_SECONDS)
+    except (URLError, TimeoutError, ValueError) as exc:
+        raise VisionProviderError(FAILED) from exc
+
+
+def _ask(model: str, question: dict, api_key: str, timeout: int) -> ImageAnalysis:
     request = Request(
         INTERACTIONS_URL,
-
-        data=body,
+        data=json.dumps({"model": model, **question}).encode("utf-8"),
         headers={
             "x-goog-api-key": api_key,
             "Content-Type": "application/json",
@@ -100,10 +120,6 @@ def analyze_reference_image(image_bytes: bytes, mime_type: str, user_request: st
         },
         method="POST",
     )
-    try:
-        with urlopen(request, timeout=30) as response:
-            result = json.loads(response.read(1_000_001))
-        output = json.loads(_extract_output_text(result))
-        return ImageAnalysis.model_validate(output)
-    except (HTTPError, URLError, TimeoutError, json.JSONDecodeError, ValueError) as exc:
-        raise VisionProviderError("Image analysis failed. Check the local Gemini configuration and try another image.") from exc
+    with urlopen(request, timeout=timeout) as response:
+        result = json.loads(response.read(1_000_001))
+    return ImageAnalysis.model_validate(json.loads(_extract_output_text(result)))
