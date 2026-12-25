@@ -44,7 +44,13 @@ Frontend: http://localhost:5173
 
 ## The Christmas and New Year look
 
-The snow scene behind every page (`frontend/src/scene3d.ts`) is drawn in the browser with the `three` package, from shapes made in code. The still parts are drawn once and only moving parts are redrawn, so it runs on laptop graphics. People who turn on reduced motion get a still picture. The "2027" balloons are fixed in that file (`['2', '0', '2', '7']`), as is the "Start 2027" heading in `Clusters.tsx`. The category menu is the glass pill at the top (`Island.tsx`), and the festive styles are in `festive.css`.
+The snow scene behind every page (`frontend/src/scene3d.ts`) is drawn in the browser with the `three` package, from shapes made in code. The still parts are drawn once per place and only moving parts are redrawn, so it runs on laptop graphics. Scrolling down the home page moves from the snowman to a log cabin, a branch of baubles and back; these openings are the `Vista` parts in `Clusters.tsx`. Between them the scene is dimmed so that products stay easy to read. People who turn on reduced motion get still pictures. The "2027" balloons are fixed in `scene3d.ts` (`['2', '0', '2', '7']`), as are "Start 2027 with something new" and "See you in 2027." in `Clusters.tsx`.
+
+The category menu is the glass pill at the top (`Island.tsx`). It opens into snow globes holding a saved product from each category. The festive styles are in `festive.css`.
+
+## About page
+
+Clicking the ATLAS name opens `#/about` (`About.tsx`): what ATLAS is, how mandates work, a small try-it example that never pays, and what is real or simulated. Its facts come from `docs/BACKEND_CONTRACT.md`, so update both together.
 
 ## Browse by category
 

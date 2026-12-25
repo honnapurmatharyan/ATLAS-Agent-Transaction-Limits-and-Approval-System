@@ -26,12 +26,12 @@ export const productHash = (category: string, id: string) => `#/p/${category.rep
 
 /** category: the open category. product: the open product. listing: the page kept underneath a product,
  *  so going back returns to the same products at the same place. */
-export type Route = { category: string | null; product: string | null; profile: boolean; listing: string | null; scroll: number }
+export type Route = { category: string | null; product: string | null; profile: boolean; about: boolean; listing: string | null; scroll: number }
 
 function readRoute(): Omit<Route, 'listing' | 'scroll'> {
   const [, kind, slug, id] = window.location.hash.match(/^#\/(c|p)\/([a-z-]+)(?:\/([0-9a-f]+))?$/) ?? []
   const category = CATEGORIES.find(c => c.key === slug?.replace('-', ' '))?.key ?? null
-  return { category, product: category && kind === 'p' && id ? id : null, profile: window.location.hash === '#/profile' }
+  return { category, product: category && kind === 'p' && id ? id : null, profile: window.location.hash === '#/profile', about: window.location.hash === '#/about' }
 }
 
 /** The page in the address bar (#/c/laptop, #/p/laptop/<id>), so the browser's Back button works. */
@@ -68,6 +68,17 @@ export const iconFor = (category: string) => (CATEGORIES.find(c => c.key === cat
 
 /** The same store photo in a larger size, where the store's address format allows it. */
 export const largePhoto = (url: string) => url.replace(/(flixcart\.com\/image)\/\d+\/\d+\//, '$1/1000/1000/').replace('/437Wx649H/', '/1348Wx2000H/').replace('_437Wx649H_', '_1348Wx2000H_')
+
+const saved = new Map<string, Promise<BrowseItem[]>>()
+/** A category's saved products, fetched once per visit. Never starts a search. */
+export function loadSaved(api: string, category: string): Promise<BrowseItem[]> {
+  const known = saved.get(category)
+  if (known) return known
+  const request = fetch(`${api}/browse/${encodeURIComponent(category)}?saved_only=true`).then(async r => { if (!r.ok) throw new Error('not loaded'); return (await r.json()).items as BrowseItem[] })
+    .catch(() => { saved.delete(category); return [] })
+  saved.set(category, request)
+  return request
+}
 
 /** A store photo, or the category's icon when there is none or it does not load. */
 export function Photo({ url, icon, lazy }: { url?: string | null; icon: string; lazy?: boolean }) {

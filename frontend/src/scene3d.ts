@@ -2,12 +2,16 @@
 // fireworks. Everything is made here from simple shapes; nothing is downloaded.
 //
 // Speed: the ground, trees, presents and the snowman's body never move, so they are drawn once and kept as a flat
-// picture. Each frame only copies that picture and draws the few things that move in front of it.
+// picture for each place. Each frame only copies that picture and draws the few things that move in front of it.
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 
-export type SceneMode = 'login' | 'home' | 'page'
+export type SceneMode = 'login' | 'home' | 'page' | 'about'
+/** Places to look at. They stand far apart in one snowy world; scrolling the home page moves between them. */
+type View = 'login' | 'home' | 'cabin' | 'porch' | 'baubles'
+const PLACE: Record<View, number> = { login: 0, home: 0, cabin: 60, porch: 60, baubles: 120 }
 
 const STILL = 0, MOVING = 1, SKY = 2, SPARKS = 3 // layers
 const GOLD = '#e2b558', WINE = '#8c1c33', SNOW = '#f3ede8'
@@ -74,6 +78,64 @@ const DIGITS: Record<string, [number, number][]> = {
   7: [[-.44, .84], [0, .85], [.36, .85], [.42, .74], [.28, .4], [.04, -.2], [-.14, -.86]],
 }
 
+/** A shiny glass bauble on a gold cap, its string ending at the origin. */
+function bauble(color: string, r: number, drop: number, env: THREE.Texture | null, gold: THREE.Material) {
+  const g = new THREE.Group()
+  const add = (geometry: THREE.BufferGeometry, material: THREE.Material, y: number) => { const m = new THREE.Mesh(geometry, material); m.position.y = y; g.add(m); return m }
+  add(new THREE.SphereGeometry(r, 36, 24), new THREE.MeshStandardMaterial({ color, metalness: .85, roughness: .13, envMap: env, envMapIntensity: 1.35 }), -drop - r)
+  add(new THREE.TorusGeometry(r * 1.002, r * .022, 6, 48).rotateX(Math.PI / 2), gold, -drop - r)
+  for (const y of [.36, -.36]) add(new THREE.TorusGeometry(r * .935, r * .012, 5, 48).rotateX(Math.PI / 2), gold, -drop - r + r * y)
+  add(new THREE.CylinderGeometry(r * .17, r * .2, r * .2, 20), gold, -drop + r * .04)
+  add(new THREE.TorusGeometry(r * .09, r * .022, 8, 20), gold, -drop + r * .2)
+  if (drop > .3) add(new THREE.CylinderGeometry(.008, .008, drop - r * .28, 5), gold, -(drop - r * .28) / 2)
+  return g
+}
+
+function candyCane(size: number) {
+  const curve = new THREE.CatmullRomCurve3([[0, -1], [0, -.3], [0, .35], [.07, .62], [.28, .76], [.49, .62], [.54, .38]].map(([x, y]) => new THREE.Vector3(x * size, y * size, 0)))
+  const tube = new THREE.TubeGeometry(curve, 110, .105 * size, 12), colors: number[] = [], c = new THREE.Color()
+  for (let i = 0; i <= 110; i++) for (let j = 0; j <= 12; j++) c.set(Math.sin((i / 110 * 9 + j / 12) * Math.PI * 2) > .1 ? '#b3122c' : '#fff6ee').toArray(colors, colors.length)
+  tube.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+  const g = new THREE.Group(), material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .22 })
+  g.add(new THREE.Mesh(tube, material))
+  for (const t of [0, 1]) { const end = new THREE.Mesh(new THREE.SphereGeometry(.105 * size, 16, 12), new THREE.MeshStandardMaterial({ color: t ? '#b3122c' : '#fff6ee', roughness: .22 })); end.position.copy(curve.getPoint(t)); g.add(end) }
+  return g
+}
+
+function starShape(outer: number, inner: number, depth: number) {
+  const star = new THREE.Shape()
+  for (let i = 0; i < 10; i++) { const r = i % 2 ? inner : outer, a = i * Math.PI / 5; star[i ? 'lineTo' : 'moveTo'](Math.sin(a) * r, Math.cos(a) * r) }
+  return new THREE.ExtrudeGeometry(star, { depth, bevelEnabled: true, bevelSize: outer * .08, bevelThickness: outer * .12, bevelSegments: 3 })
+}
+
+/** Small ornaments for the page itself, photographed once from 3D models and handed to the CSS as pictures. */
+export function makeOrnaments() {
+  const canvas = document.createElement('canvas'), px = 176
+  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true })
+  renderer.setSize(px, px, false); renderer.toneMapping = THREE.ACESFilmicToneMapping
+  const pmrem = new THREE.PMREMGenerator(renderer), env = pmrem.fromScene(new RoomEnvironment(), .03).texture
+  const gold = new THREE.MeshStandardMaterial({ color: GOLD, metalness: 1, roughness: .22 })
+  const camera = new THREE.PerspectiveCamera(20, 1, .1, 20); camera.position.z = 6.4
+  const globe = new THREE.Group()
+  globe.add(new THREE.Mesh(new THREE.SphereGeometry(.78, 48, 32), new THREE.MeshPhysicalMaterial({ color: '#8c1c33', metalness: .55, roughness: .2, clearcoat: 1 })))
+  for (let i = 0; i < 4; i++) globe.add(new THREE.Mesh(new THREE.TorusGeometry(.79, .022, 10, 64).rotateY(i * Math.PI / 4), gold))
+  for (const [y, r] of [[0, .79], [.42, .67], [-.42, .67]]) { const ring = new THREE.Mesh(new THREE.TorusGeometry(r, .02, 10, 64).rotateX(Math.PI / 2), gold); ring.position.y = y; globe.add(ring) }
+  const orbit = new THREE.Mesh(new THREE.TorusGeometry(1.0, .045, 14, 80).rotateX(1.25), gold); globe.add(orbit)
+  globe.rotation.set(.35, .5, -.41)
+  const star = new THREE.Mesh(starShape(.95, .42, .12), gold); star.rotation.set(-.15, .4, .1)
+  const cane = candyCane(1); cane.position.x = -.25; cane.rotation.z = .12
+  const put = (g: THREE.Object3D) => { g.position.y = 1; return g }
+  const models: Record<string, THREE.Object3D> = { gold: put(bauble('#d9a441', .8, .22, null, gold)), wine: put(bauble('#a3142f', .8, .22, null, gold)), green: put(bauble('#1c7a4e', .8, .22, null, gold)), cane, star, globe }
+  const scene = new THREE.Scene(), key = new THREE.DirectionalLight('#fff', 2.5)
+  scene.environment = env; key.position.set(-2, 3, 4); scene.add(key)
+  for (const [name, model] of Object.entries(models)) {
+    scene.add(model); renderer.render(scene, camera); scene.remove(model)
+    document.documentElement.style.setProperty(`--${name}-ornament`, `url(${canvas.toDataURL('image/webp', .92)})`)
+  }
+  document.documentElement.classList.add('ornaments')
+  env.dispose(); pmrem.dispose(); renderer.dispose(); renderer.forceContextLoss()
+}
+
 export function startScene(canvas: HTMLCanvasElement, still: boolean) {
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: false, antialias: false, powerPreference: 'high-performance' })
   renderer.toneMapping = THREE.ACESFilmicToneMapping
@@ -81,7 +143,7 @@ export function startScene(canvas: HTMLCanvasElement, still: boolean) {
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
   renderer.autoClear = false
-  let ratio = Math.min(window.devicePixelRatio, 1.25)
+  let most = Math.min(window.devicePixelRatio, 1.25), ratio = 1
 
   seed = 7
   const scene = new THREE.Scene()
@@ -121,13 +183,16 @@ export function startScene(canvas: HTMLCanvasElement, still: boolean) {
   const warmRight = new THREE.PointLight('#ffb547', 8, 9, 1.8); warmRight.position.set(3.1, .9, 1.3); scene.add(warmRight)
 
   // Ground
+  const PLACES = [0, 60, 120]
   for (const light of scene.children) if (light instanceof THREE.Light) light.layers.enableAll()
-  const ground = new THREE.PlaneGeometry(90, 50, 180, 100).rotateX(-Math.PI / 2).translate(0, 0, -15)
-  const gp = ground.attributes.position
-  for (let i = 0; i < gp.count; i++) gp.setY(i, groundAt(gp.getX(i), gp.getZ(i)))
-  ground.computeVertexNormals()
+  scene.add(moon.target)
   const snowMat = mat(SNOW, { roughness: .95 })
-  add(scene, ground, snowMat).castShadow = false
+  for (const at of PLACES) {
+    const ground = new THREE.PlaneGeometry(at ? 58 : 90, 62, at ? 110 : 180, 124).rotateX(-Math.PI / 2).translate(at, 0, -9), gp = ground.attributes.position
+    for (let i = 0; i < gp.count; i++) gp.setY(i, groundAt(gp.getX(i), gp.getZ(i)))
+    ground.computeVertexNormals()
+    add(scene, ground, snowMat).castShadow = false
+  }
 
   // Snowman
   const man = new THREE.Group()
@@ -193,7 +258,8 @@ export function startScene(canvas: HTMLCanvasElement, still: boolean) {
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95, side: THREE.DoubleSide })
   const glow: Parameters<typeof dots>[0] = []
   const near = [treeGeometry(4.6, 72), treeGeometry(3.6, 72)]
-  for (const [x, z, which, size] of [[-3.1, -2.6, 1, 1], [4.6, -2.4, 0, 1.05], [2.2, -5.2, 0, 1], [-5.6, -4.4, 0, 1.05], [7.6, -3.4, 1, 1.2], [-8.6, -6, 0, 1.1]] as const) {
+  for (const [x, z, which, size] of [[-3.1, -2.6, 1, 1], [4.6, -2.4, 0, 1.05], [2.2, -5.2, 0, 1], [-5.6, -4.4, 0, 1.05], [7.6, -3.4, 1, 1.2], [-8.6, -6, 0, 1.1],
+    [55.4, -3.2, 0, 1], [52.6, -5, 1, 1.3], [64.9, -3.8, 0, 1.05], [68, -3, 1, 1.15], [49, -6.5, 0, 1.2], [71.5, -6, 0, 1.2]] as const) {
     const y = groundAt(x, z), h = (which ? 3.6 : 4.6) * size
     const tree = add(scene, near[which], treeMat, x, y, z); tree.scale.setScalar(size); tree.rotation.y = rand(0, 6)
     add(scene, new THREE.CylinderGeometry(.1, .13, h * .2, 10), bark, x, y + h * .06, z)
@@ -202,17 +268,18 @@ export function startScene(canvas: HTMLCanvasElement, still: boolean) {
       if (Math.sin(a) < -.15) continue // behind the tree
       glow.push({ at: [x + Math.cos(a) * r, y + h * (.13 + .8 * t), z + Math.sin(a) * r], size: .24, color: LIGHTS[i % 4], phase: rand(0, 6.3) })
     }
-    const star = new THREE.Shape()
-    for (let i = 0; i < 10; i++) { const r = i % 2 ? .1 : .24, a = i * Math.PI / 5; star[i ? 'lineTo' : 'moveTo'](Math.sin(a) * r, Math.cos(a) * r) }
-    add(scene, new THREE.ExtrudeGeometry(star, { depth: .05, bevelEnabled: true, bevelSize: .02, bevelThickness: .03, bevelSegments: 2 }), gold, x, y + h * 1.03, z)
+    add(scene, starShape(.24, .1, .05), gold, x, y + h * 1.03, z)
     glow.push({ at: [x, y + h * 1.03, z + .2], size: 1.5, color: '#ffc45a', phase: 0 })
   }
-  const forest = new THREE.InstancedMesh(treeGeometry(4, 26), treeMat, 70), place = new THREE.Object3D()
-  for (let i = 0; i < 70; i++) {
-    const z = rand(-9, -27), x = rand(-1, 1) * (12 - z * .8)
-    place.position.set(x, groundAt(x, z) - .1, z); place.rotation.y = rand(0, 6); place.scale.setScalar(rand(.8, 1.6)); place.updateMatrix(); forest.setMatrixAt(i, place.matrix)
+  const far = treeGeometry(4, 26), place = new THREE.Object3D()
+  for (const at of PLACES) {
+    const forest = new THREE.InstancedMesh(far, treeMat, 70)
+    for (let i = 0; i < 70; i++) {
+      const z = rand(-9, -27), x = at + rand(-1, 1) * (12 - z * .8)
+      place.position.set(x, groundAt(x, z) - .1, z); place.rotation.y = rand(0, 6); place.scale.setScalar(rand(.8, 1.6)); place.updateMatrix(); forest.setMatrixAt(i, place.matrix)
+    }
+    scene.add(forest)
   }
-  scene.add(forest)
 
   // Presents
   const present = (x: number, z: number, w: number, h: number, turn: number, paper: THREE.Material, ribbon: THREE.Material) => {
@@ -246,6 +313,93 @@ export function startScene(canvas: HTMLCanvasElement, still: boolean) {
     add(scene, new THREE.SphereGeometry(.055, 12, 10).scale(1, 1.35, 1), new THREE.MeshBasicMaterial({ color }), p.x, p.y - .09, p.z).castShadow = false
     glow.push({ at: [p.x, p.y - .09, p.z + .05], size: .85, color, phase: rand(0, 6.3) })
   }
+  // ---- The log cabin
+  const cabin = new THREE.Group(), W = 3.8, D = 2.8, H = 1.75, PITCH = .66
+  cabin.position.set(60, groundAt(60, -1.2) - .08, -1.2); cabin.rotation.y = -.42; scene.add(cabin)
+  const log = mat('#7a4a2e', { roughness: .8 }), plank = mat('#5a3421', { roughness: .85 })
+  const lit = new THREE.MeshBasicMaterial({ color: '#ffd285' })
+  add(cabin, new THREE.BoxGeometry(W - .1, H, D - .1), plank, 0, H / 2)
+  for (let i = 0; i < 8; i++) for (const s of [-1, 1]) {
+    add(cabin, new THREE.CylinderGeometry(.125, .125, W + .5, 14).rotateZ(Math.PI / 2), log, 0, .12 + i * .22, s * D / 2)
+    add(cabin, new THREE.CylinderGeometry(.125, .125, D + .5, 14).rotateX(Math.PI / 2), log, s * W / 2, .23 + i * .22, 0)
+  }
+  const peak = Math.tan(PITCH) * W / 2, gable = new THREE.Shape([new THREE.Vector2(-W / 2, 0), new THREE.Vector2(W / 2, 0), new THREE.Vector2(0, peak)])
+  add(cabin, new THREE.ExtrudeGeometry(gable, { depth: D, bevelEnabled: false }), log, 0, H, -D / 2)
+  const slope = W / 2 / Math.cos(PITCH) + .5
+  for (const s of [-1, 1]) {
+    const side = new THREE.Group(); side.position.set(0, H + peak + .06, 0); side.rotation.z = -s * PITCH; cabin.add(side)
+    add(side, new THREE.BoxGeometry(slope, .1, D + .9), plank, s * slope / 2, 0)
+    const cover = new RoundedBoxGeometry(slope + .16, .34, D + 1.1, 8, .16), p = cover.attributes.position
+    for (let k = 0; k < p.count; k++) { const x = p.getX(k), z = p.getZ(k); p.setY(k, p.getY(k) + Math.sin(x * 3.1 + z * 2) * .035 + Math.sin(z * 5) * .025) }
+    cover.computeVertexNormals(); add(side, cover, snowMat, s * slope / 2, .2)
+  }
+  const front = D / 2 + .13
+  for (const x of [-1.2, 1.2]) {
+    add(cabin, new THREE.PlaneGeometry(.72, .72), lit, x, 1.02, front + .02).castShadow = false
+    for (const [w, h, dx, dy] of [[.86, .08, 0, .38], [.86, .08, 0, -.38], [.08, .84, -.39, 0], [.08, .84, .39, 0], [.045, .76, 0, 0], [.76, .045, 0, 0]]) add(cabin, new THREE.BoxGeometry(w, h, .09), bone, x + dx, 1.02 + dy, front + .05)
+    add(cabin, new RoundedBoxGeometry(.98, .11, .2, 4, .05), snowMat, x, .58, front + .1)
+  }
+  add(cabin, new THREE.PlaneGeometry(.5, .5).rotateZ(Math.PI / 4), lit, 0, H + .62, front - .1).castShadow = false
+  add(cabin, new RoundedBoxGeometry(.86, 1.42, .1, 3, .03), wine, 0, .74, front + .03)
+  add(cabin, new THREE.SphereGeometry(.045, 14, 10), gold, .3, .7, front + .12)
+  add(cabin, new THREE.TorusGeometry(.2, .065, 10, 26), pine, 0, 1.05, front + .13)
+  for (let i = 0; i < 9; i++) add(cabin, new THREE.SphereGeometry(.028, 8, 6), i % 3 ? wine : gold, Math.sin(i * .7) * .2, 1.05 + Math.cos(i * .7) * .2, front + .2)
+  add(cabin, new RoundedBoxGeometry(1.3, .16, .7, 4, .07), snowMat, 0, .05, front + .4)
+  add(cabin, new THREE.BoxGeometry(.5, 1.3, .5), mat('#6d3a34'), 1.05, H + 1.35, -.5)
+  add(cabin, new RoundedBoxGeometry(.64, .2, .64, 4, .09), snowMat, 1.05, H + 2.04, -.5)
+  cabin.updateMatrixWorld()
+  for (const s of [-1, 1]) for (let i = 0; i <= 11; i++) {
+    const t = i / 11, p = cabin.localToWorld(V(s * t * (W / 2 + .38), H + peak - t * (W / 2 + .38) * Math.tan(PITCH) - .12, front + .42)), color = LIGHTS[i % 4]
+    add(scene, new THREE.SphereGeometry(.05, 10, 8), new THREE.MeshBasicMaterial({ color }), p.x, p.y, p.z).castShadow = false
+    glow.push({ at: [p.x, p.y, p.z + .05], size: .62, color, phase: rand(0, 6.3) })
+  }
+  for (const x of [-1.2, 1.2]) { const p = cabin.localToWorld(V(x, 1.02, front + .3)); glow.push({ at: [p.x, p.y, p.z], size: 2.3, color: '#c9822f', phase: x }) }
+  const chimney = cabin.localToWorld(V(1.05, H + 2.15, -.5))
+  const smoke = dots(Array.from({ length: 26 }, (_, i) => ({ at: chimney.toArray(), size: 1, color: '#d9c9cf', phase: i / 26 })),
+    'float a = fract(time * .07 + phase); p += vec3(a * a * 1.6 + sin(time * .5 + phase * 9.) * .12 * a, a * 2.6, 0.); size = .35 + a * 1.5; glow = .2 * smoothstep(0., .1, a) * (1. - a);', false, 1)
+  scene.add(smoke)
+  // A lamp post, and presents by the path
+  const lamp = V(62.95, groundAt(62.95, 1) - .05, 1)
+  add(scene, new THREE.CylinderGeometry(.045, .07, 2.3, 12), black, lamp.x, lamp.y + 1.15, lamp.z)
+  add(scene, new THREE.CylinderGeometry(.13, .1, .32, 6), lit, lamp.x, lamp.y + 2.45, lamp.z).castShadow = false
+  add(scene, new THREE.ConeGeometry(.22, .2, 6), black, lamp.x, lamp.y + 2.7, lamp.z); add(scene, new THREE.SphereGeometry(.17, 16, 8, 0, 7, 0, 1.5).scale(1, .6, 1), snowMat, lamp.x, lamp.y + 2.72, lamp.z)
+  glow.push({ at: [lamp.x, lamp.y + 2.45, lamp.z + .1], size: 3, color: '#ffb84d', phase: 1 })
+  present(57.5, 1, .6, .5, .3, wine, gold); present(56.8, .5, .5, .72, -.2, pine, gold); present(62.1, 1.5, .5, .42, -.4, bone, wine)
+  const disc = add(scene, new THREE.CircleGeometry(3, 48), new THREE.MeshBasicMaterial({ color: '#fff1da', fog: false }), 72, 14.5, -48), halo = dots([{ at: [72, 14.5, -47.5], size: 15, color: '#e9b98a', phase: 0 }], 'glow = .4;', true, 2)
+  scene.add(halo)
+
+  // ---- Baubles on a pine branch
+  const branch = new THREE.CatmullRomCurve3([V(112.5, 4.75, -.3), V(116, 4.1, 0), V(120, 3.95, .1), V(124, 4.15, -.1), V(127.5, 4.8, -.4)])
+  add(scene, new THREE.TubeGeometry(branch, 60, .06, 8), bark)
+  const needles = new THREE.InstancedMesh(new THREE.ConeGeometry(.017, .5, 4).translate(0, .25, 0), new THREE.MeshStandardMaterial({ color: '#fff', roughness: .8 }), 5200)
+  const up = V(0, 1), out = V(0, 0), tint = new THREE.Color()
+  for (let i = 0; i < 5200; i++) {
+    const t = rand(), a = rand(0, 6.283), along = branch.getTangent(t)
+    out.set(0, Math.cos(a), Math.sin(a)).addScaledVector(along, rand(.35, 1.1) * (t < .5 ? 1 : -1)).normalize()
+    place.position.copy(branch.getPoint(t)); place.quaternion.setFromUnitVectors(up, out); place.scale.setScalar(rand(.7, 1.35)); place.updateMatrix(); needles.setMatrixAt(i, place.matrix)
+    needles.setColorAt(i, tint.set(Math.cos(a) > .5 && rand() > .62 ? '#eaf2ff' : ['#1f5a3d', '#2b7350', '#17452f'][i % 3]))
+  }
+  needles.castShadow = needles.receiveShadow = true; scene.add(needles)
+  const hanging: THREE.Group[] = []
+  // Their shine is worked out once on a small sphere and then only looked up, which keeps big baubles cheap to draw.
+  const studio = new THREE.Scene(), eye = new THREE.OrthographicCamera(-1, 1, 1, -1, .1, 5), probe = new THREE.Mesh(new THREE.SphereGeometry(1, 64, 48)), key = new THREE.DirectionalLight('#ffe9cf', 2.2)
+  eye.position.z = 3; key.position.set(-2, 3, 3); studio.add(probe, key, new THREE.AmbientLight('#fff', .5))
+  const shines: THREE.WebGLRenderTarget[] = []
+  function looked(material: THREE.Material) {
+    const shine = new THREE.WebGLRenderTarget(256, 256, { type: THREE.HalfFloatType })
+    probe.material = material; renderer.setRenderTarget(shine); renderer.clear(); renderer.render(studio, eye); renderer.setRenderTarget(null)
+    shines.push(shine)
+    return new THREE.MeshMatcapMaterial({ matcap: shine.texture })
+  }
+  const goldLook = looked(gold), looks = new Map<string, THREE.Material>()
+  ;([[-4.9, .62, .9, '#1c7a4e'], [-3.15, .74, .55, '#d9a441'], [-1.35, .58, 1.25, '#a3142f'], [.35, .86, .6, '#d9a441'], [2.2, .6, 1.2, '#1c7a4e'], [3.75, .74, .5, '#a3142f'], [5.4, .58, 1, '#efe3d2']] as const).forEach(([x, r, drop, color], i) => {
+    const b = bauble(color, r, drop, reflections, goldLook), ball = b.children[0] as THREE.Mesh
+    if (!looks.has(color)) looks.set(color, looked(ball.material as THREE.Material))
+    ball.material = looks.get(color)!; b.position.copy(branch.getPoint((x + 7.5) / 15)); b.position.x = 120 + x; b.position.z += .25 + (i % 2) * .3; scene.add(b); hanging.push(b)
+  })
+  for (const [x, size, turn] of [[-2.25, .62, .1], [1.35, .66, -.12], [4.6, .6, .1]]) { const c = candyCane(size); const holder = new THREE.Group(); c.position.set(-.28 * size, -.76 * size, 0); holder.add(c); holder.position.set(120 + x, 4 + x * x * .008, .35); holder.rotation.y = turn * 4; scene.add(holder); hanging.push(holder) }
+  for (let i = 0; i < 80; i++) glow.push({ at: [120 + rand(-13, 13), rand(.4, 5.5), rand(-9, -5)], size: rand(.5, 1.3), color: LIGHTS[i % 4], phase: rand(0, 6.3) })
+
   const lights = dots(glow, 'glow = .62 + .38 * sin(time * 1.7 + phase);', true, 2.6)
   scene.add(lights)
 
@@ -263,8 +417,8 @@ export function startScene(canvas: HTMLCanvasElement, still: boolean) {
     `float speed = .45 + fract(phase * 3.7) * .5; p.y = mod(p.y - time * speed, 10.) - .6; p.x += sin(time * .5 + phase) * .45; p.z += cos(time * .4 + phase) * .3; glow = .85;`, false, .8)
   scene.add(snow)
 
-  for (const part of [head, scarf, waving, tail, ...balloons, lights, snow]) part.traverse(o => o.layers.set(MOVING))
-  sky.layers.set(SKY); stars.layers.set(SKY); sparks.layers.set(SPARKS)
+  for (const part of [head, scarf, waving, tail, ...balloons, ...hanging, smoke, lights, snow]) part.traverse(o => o.layers.set(MOVING))
+  sky.layers.set(SKY); stars.layers.set(SKY); disc.layers.set(SKY); halo.layers.set(SKY); disc.castShadow = false; sparks.layers.set(SPARKS)
 
   // Trees and ground are drawn into `picture`, put over the sky, and the result kept in `kept`.
   const picture = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })
@@ -279,49 +433,93 @@ export function startScene(canvas: HTMLCanvasElement, still: boolean) {
         #include <colorspace_fragment>
         gl_FragColor.rgb *= cover; }`,
   }))
-  let kept = new THREE.FramebufferTexture(1, 1)
+  const kept = new Map<View, THREE.FramebufferTexture>()
   const copy = new THREE.Mesh(sheet.geometry, new THREE.ShaderMaterial({
-    depthTest: false, depthWrite: false, uniforms: { kept: { value: kept } }, vertexShader: sheetVertex,
+    depthTest: false, depthWrite: false, uniforms: { kept: { value: null as THREE.Texture | null } }, vertexShader: sheetVertex,
     fragmentShader: 'uniform sampler2D kept; varying vec2 at; void main(){ gl_FragColor = vec4(texture2D(kept, at).rgb, 1.); }',
   }))
   sheet.frustumCulled = copy.frustumCulled = false
   const flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
-  function drawStill() {
-    renderer.setRenderTarget(picture); renderer.setClearColor(0, 0)
-    // Once with everything, so the head and arm cast shadows too; then only what stays still.
-    camera.layers.set(STILL); camera.layers.enable(MOVING); renderer.shadowMap.needsUpdate = true; renderer.clear(); renderer.render(scene, camera)
-    camera.layers.set(STILL); renderer.clear(); renderer.render(scene, camera)
-    renderer.setRenderTarget(null); renderer.clear()
-    camera.layers.set(SKY); renderer.render(scene, camera); renderer.render(sheet, flat)
-    renderer.copyFramebufferToTexture(kept)
+  /** Point everything at a place, and draw its still picture if there is none yet. */
+  function lookAt(view: View) {
+    const to = goal(view), at = PLACE[view]
+    camera.position.set(at + to.x, to.y, to.z); camera.lookAt(at + to.tx, to.ty, 0)
+    for (const o of [sky, stars, sparks, snow]) o.position.x = at
+    moon.position.x = at - 5; moon.target.position.x = at
+    if (at === 60) { warm.position.set(58.9, 1.1, 1.7); warmRight.position.set(62.8, 2.2, 1.5) }
+    else { warm.position.set(at - 1.5, 1.1, 1.9); warmRight.position.set(at + 3.1, .9, 1.3) }
+    if (!kept.has(view)) {
+      const shot = new THREE.FramebufferTexture(canvas.width, canvas.height)
+      renderer.setRenderTarget(picture); renderer.setClearColor(0, 0)
+      // Once with everything, so moving things cast shadows too; then only what stays still.
+      camera.layers.set(STILL); camera.layers.enable(MOVING); renderer.shadowMap.needsUpdate = true; renderer.clear(); renderer.render(scene, camera)
+      camera.layers.set(STILL); renderer.clear(); renderer.render(scene, camera)
+      renderer.setRenderTarget(null); renderer.clear()
+      camera.layers.set(SKY); renderer.render(scene, camera); renderer.render(sheet, flat)
+      renderer.copyFramebufferToTexture(shot)
+      kept.set(view, shot)
+    }
+    copy.material.uniforms.kept.value = kept.get(view)!
     camera.layers.set(MOVING); camera.layers.enable(SPARKS)
   }
 
   // ---- Camera
-  let mode: SceneMode = 'login'
-  function goal() {
+  let mode: SceneMode = 'login', view: View = 'login'
+  function goal(view: View) {
     const narrow = camera.aspect < .9, middle = !narrow && camera.aspect < 1.35
-    if (mode === 'login') return narrow ? { x: 1.5, y: 1.9, z: 18.5, tx: 1.5, ty: .1 } : { x: -.3, y: 1.65, z: middle ? 13.5 : 11, tx: middle ? .2 : -.75, ty: 2.3 }
+    if (view === 'login') return narrow ? { x: 1.5, y: 1.9, z: 18.5, tx: 1.5, ty: .1 } : { x: -.3, y: 1.65, z: middle ? 13.5 : 11, tx: middle ? .2 : -.75, ty: 2.3 }
+    if (view === 'cabin') return { x: .3, y: 2.3, z: narrow ? 17 : 12.5, tx: .3, ty: 2.1 }
+    if (view === 'porch') return narrow ? { x: .3, y: 2.3, z: 20, tx: .3, ty: 4.7 } : { x: -2.4, y: 2.2, z: 13, tx: -2.7, ty: 1.9 }
+    if (view === 'baubles') return { x: 0, y: 2.7, z: narrow ? 12 : 9.5, tx: 0, ty: 2.75 }
     return narrow ? { x: 1.5, y: 2.6, z: 18.5, tx: 1.5, ty: 3.1 } : { x: -2.1, y: 1.9, z: middle ? 16 : 13.6, tx: middle ? -1.5 : -2.25, ty: 2 }
+  }
+
+  // On the home page, openings between the products (.vista) each show a place. In between, the scene is dim.
+  const vistas = document.getElementsByClassName('vista') as HTMLCollectionOf<HTMLElement>
+  const root = document.documentElement
+  let fade = 1, shown = '', time = 3
+  function follow(passed: number) {
+    let next: View = mode === 'login' ? 'login' : mode === 'about' ? 'porch' : 'home', light = 1, shade = 1
+    if (mode === 'home') {
+      const h = window.innerHeight
+      let near = 1 - Math.min(1, window.scrollY / (h * .8))
+      shade = near
+      for (const el of vistas) {
+        const box = el.getBoundingClientRect(), n = 1 - Math.min(1, Math.abs(box.top + box.height / 2 - h / 2) / (h * .8))
+        if (n > near) { near = n; next = el.dataset.view as View; shade = 0 }
+      }
+      if (near === 0) next = view
+      light = .42 + .58 * THREE.MathUtils.smoothstep(near, .08, .5)
+    }
+    if (next !== view) { view = next; fade = still ? 1 : 0; lookAt(view) }
+    fade = Math.min(1, fade + passed * 2.5)
+    const dim = (1 - light * fade).toFixed(2), key = dim + shade.toFixed(2)
+    if (key !== shown) { shown = key; root.style.setProperty('--dim', dim); root.style.setProperty('--shade', shade.toFixed(2)) }
   }
   let mouseX = 0, mouseY = 0, lookX = 0, lookY = 0
   const onMove = (e: PointerEvent) => { mouseX = e.clientX / window.innerWidth * 2 - 1; mouseY = e.clientY / window.innerHeight * 2 - 1 }
 
   function resize() {
     const w = window.innerWidth, h = window.innerHeight
+    ratio = Math.min(most, Math.max(.75, Math.sqrt(2_000_000 / (w * h)))) // about full HD at most, however big the window
     renderer.setPixelRatio(ratio); renderer.setSize(w, h, false)
     camera.aspect = w / h; camera.updateProjectionMatrix()
     picture.setSize(Math.round(w * ratio), Math.round(h * ratio))
-    kept.dispose(); kept = new THREE.FramebufferTexture(canvas.width, canvas.height); copy.material.uniforms.kept.value = kept
-    for (const d of [stars, lights, sparks, snow]) d.material.uniforms.scale.value = h * ratio / (2 * Math.tan(camera.fov * Math.PI / 360))
-    frameUp()
+    for (const shot of kept.values()) shot.dispose()
+    kept.clear()
+    for (const d of [stars, lights, sparks, snow, smoke, halo]) d.material.uniforms.scale.value = h * ratio / (2 * Math.tan(camera.fov * Math.PI / 360))
+    lookAt(view); draw(time, 0); ahead()
   }
 
-  /** Point the camera for this page and redo the still picture. */
-  function frameUp() {
-    const to = goal()
-    camera.position.set(to.x, to.y, to.z); camera.lookAt(to.tx, to.ty, 0)
-    drawStill(); draw(time, 0)
+  // Draw the other places while the page is idle, so that reaching them by scrolling never waits.
+  let stopped = false, aheadTimer = 0
+  function ahead() {
+    window.clearTimeout(aheadTimer)
+    aheadTimer = window.setTimeout(() => {
+      const next = (['home', 'cabin', 'baubles', 'porch'] as const).find(v => !kept.has(v))
+      if (stopped || !next) return
+      lookAt(next); lookAt(view); draw(time, 0); ahead()
+    }, 900)
   }
 
   function draw(time: number, step: number) {
@@ -331,12 +529,13 @@ export function startScene(canvas: HTMLCanvasElement, still: boolean) {
     waving.rotation.z = .3 + Math.sin(time * 7) * .22 * THREE.MathUtils.smoothstep(Math.sin(time * .8), .1, .5)
     tail.rotation.z = .12 + Math.sin(time * 1.4) * .05
     balloons.forEach((b, i) => { b.rotation.set(0, Math.sin(time * .6 + i * 1.3) * .2 - .12, Math.sin(time * .8 + i) * .05); b.position.y = (i < 2 ? 4.3 : 2.5) + Math.sin(time * .9 + i * 1.7) * .05 })
-    for (const d of [stars, lights, sparks, snow]) d.material.uniforms.time.value = time
+    hanging.forEach((b, i) => { b.rotation.z = Math.sin(time * .9 + i * 1.9) * .055; if (i < 7) b.rotation.y = time * .25 + i })
+    for (const d of [stars, lights, sparks, snow, smoke, halo]) d.material.uniforms.time.value = time
     renderer.clear()
     renderer.render(copy, flat); renderer.render(scene, camera)
   }
 
-  let frame = 0, last = performance.now(), time = 3, slow = 0, counted = 0
+  let frame = 0, last = performance.now(), slow = 0, counted = 0
   renderer.shadowMap.autoUpdate = false
   resize()
   window.addEventListener('resize', resize)
@@ -344,29 +543,30 @@ export function startScene(canvas: HTMLCanvasElement, still: boolean) {
 
   function tick(at: number) {
     frame = requestAnimationFrame(tick)
-    // The home page's products cover the scene once they are scrolled up over it.
-    if (mode === 'home' && window.scrollY > window.innerHeight) { last = at; return }
     // Behind other pages it is only a dim backdrop: half the frames are enough.
     if (mode === 'page' && at - last < 30) return
     const passed = Math.min(.05, (at - last) / 1000)
     if (mode !== 'page' && !document.hidden) { counted++; if (at - last > 24) slow++ }
     last = at; time += passed
+    follow(passed)
     draw(time, 1 - Math.exp(-passed * 2.4))
     if (counted === 90) { // on a slow machine, draw fewer pixels instead of fewer frames
-      if (slow > 40 && ratio > 1) { ratio = 1; resize() }
+      if (slow > 40 && ratio > 1) { most = 1; resize() }
       counted = slow = 0
     }
   }
-  if (!still) frame = requestAnimationFrame(tick)
+  const onScroll = () => { follow(1); draw(time, 0) }
+  if (still) window.addEventListener('scroll', onScroll, { passive: true })
+  else frame = requestAnimationFrame(tick)
 
   return {
-    setMode(next: SceneMode) { if (next === mode) return; mode = next; frameUp() },
+    setMode(next: SceneMode) { if (next === mode) return; mode = next; follow(1); fade = 1; draw(time, 0) },
     /** Used when testing: milliseconds to draw one frame, waiting for the graphics card. */
     measure() { const t = performance.now(), gl = renderer.getContext(), px = new Uint8Array(4); for (let i = 0; i < 20; i++) { draw(time, 0); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px) } return { ms: (performance.now() - t) / 20, triangles: renderer.info.render.triangles, calls: renderer.info.render.calls, ratio } },
     stop() {
-      cancelAnimationFrame(frame); window.removeEventListener('resize', resize); window.removeEventListener('pointermove', onMove)
+      stopped = true; cancelAnimationFrame(frame); window.removeEventListener('scroll', onScroll); window.removeEventListener('resize', resize); window.removeEventListener('pointermove', onMove)
       scene.traverse(o => { if (o instanceof THREE.Mesh || o instanceof THREE.Points) { o.geometry.dispose(); (o.material as THREE.Material).dispose() } })
-      picture.dispose(); kept.dispose(); sheet.geometry.dispose(); sheet.material.dispose(); copy.material.dispose(); reflections.dispose(); pmrem.dispose(); renderer.dispose()
+      picture.dispose(); for (const shine of shines) shine.dispose(); for (const shot of kept.values()) shot.dispose(); sheet.geometry.dispose(); sheet.material.dispose(); copy.material.dispose(); reflections.dispose(); pmrem.dispose(); renderer.dispose()
     },
   }
 }

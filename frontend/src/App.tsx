@@ -3,6 +3,7 @@ import { type AddToCart, CategoryPage, ProductPage, tidy, useRoute } from './Bro
 import AtlasPay, { type AtlasPayView, type MandateDraft } from './AtlasPay'
 import Chat from './Chat'
 import { type Account, PayFrom, ProfilePage, accountLabel } from './Account'
+import About from './About'
 import Hero from './Hero'
 import Clusters from './Clusters'
 import { setScene } from './Festive'
@@ -73,8 +74,8 @@ export default function App({ account }: { account: Account }) {
   const total = typedTotal ?? String(Math.min(cap, available))
   const perItem = typedPerItem ?? total
 
-  const atHome = !route.category && !route.profile
-  useEffect(() => { setScene(atHome ? 'home' : 'page') }, [atHome])
+  const atHome = !route.category && !route.profile && !route.about
+  useEffect(() => { setScene(atHome ? 'home' : route.about ? 'about' : 'page') }, [atHome, route.about])
   useEffect(() => () => setScene('login'), []) // logged out
 
   // A new page starts at the top, and going back returns to the same place, unless a product was just chosen.
@@ -82,7 +83,7 @@ export default function App({ account }: { account: Account }) {
     if (!goToCheckout.current) window.scrollTo(0, route.scroll)
   }, [route])
   useEffect(() => {
-    if (goToCheckout.current && !route.category && !route.profile && chosen) {
+    if (goToCheckout.current && atHome && chosen) {
       goToCheckout.current = false
       const checkout = document.getElementById('checkout')
       checkout?.scrollIntoView({ block: 'start' }); checkout?.focus({ preventScroll: true })
@@ -295,15 +296,16 @@ export default function App({ account }: { account: Account }) {
 
   return <>
     <header className="top">
-      <a className="wordmark" href="#/">ATLAS</a>
+      <a className="wordmark" href="#/about" aria-label="About ATLAS" aria-current={route.about ? 'page' : undefined}>ATLAS</a>
       <button className="wallet-button" type="button" onClick={() => setPayView({ kind: 'wallet' })}><b>{customer ? inr(customer.balance_paise) : 'Wallet'}</b> demo money</button>
       <a className="me" href="#/profile" aria-label="Your profile" aria-current={route.profile ? 'page' : undefined}>{[...account.me.full_name][0].toUpperCase()}</a>
     </header>
-    <Island active={route.category} home={atHome} />
+    <Island api={API} active={route.category} home={atHome} label={route.about ? 'About ATLAS' : route.profile ? 'Profile' : 'Shop'} />
     <main className="page">
       {route.profile && <ProfilePage {...account} />}
+      {route.about && <About limit={active} account={payFrom} />}
       {route.product && <ProductPage key={route.product} api={API} category={route.category!} id={route.product} back={route.listing} onAdd={addToCart} />}
-      {route.listing ? <div hidden={Boolean(route.product)}><CategoryPage key={route.listing} api={API} category={route.listing} onAdd={addToCart} /></div> : <div className="home" hidden={Boolean(route.product) || route.profile}>
+      {route.listing ? <div hidden={Boolean(route.product)}><CategoryPage key={route.listing} api={API} category={route.listing} onAdd={addToCart} /></div> : <div className="home" hidden={!atHome}>
         <Hero onAsk={text => setAsked({ text })} />
         <section className="limit" aria-label="Spending limit">
           <PayFrom accounts={banks} value={payFrom.account_id} onChange={choosePayFrom} />
