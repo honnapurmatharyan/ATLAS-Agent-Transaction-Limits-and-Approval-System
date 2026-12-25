@@ -1,3 +1,4 @@
+import Select from './Select'
 import { type FormEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 export type BrowseItem = { item_id: string; name: string; url: string; seller: string; image_url?: string | null; indicative_price_paise?: number | null }
@@ -264,7 +265,7 @@ export function CategoryPage({ api, category, onAdd }: { api: string; category: 
         {data?.fetched_at && <p>{data.items.length} products. Prices seen {new Date(data.fetched_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })}.</p>}</div>
       {own.length > 0 && <div className="browse-tools">
         <label className="browse-check"><input type="checkbox" checked={walletOnly} onChange={e => { setWalletOnly(e.target.checked); setShown(BATCH) }} /> Under ₹20,000</label>
-        <label className="browse-sort">Sort by <select value={sort} onChange={e => { setSort(e.target.value); setShown(BATCH) }}><option value="mixed">Mixed</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option></select></label>
+        <Select className="browse-sort" label="Sort by" value={sort} options={[['mixed', 'Mixed'], ['low', 'Price: low to high'], ['high', 'Price: high to low']]} onChange={next => { setSort(next); setShown(BATCH) }} />
       </div>}
     </div>
     {!data && !error && <div className="item-grid" role="status" aria-label={`Loading ${info.label}`}>{Array.from({ length: 8 }, (_, i) => <div className="item-card item-loading" key={i} />)}</div>}

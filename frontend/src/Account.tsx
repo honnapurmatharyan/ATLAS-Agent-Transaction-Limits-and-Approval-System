@@ -1,6 +1,7 @@
 // Logging in, the first bank account, and the profile page. Nothing of ATLAS is shown before login.
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 import App from './App'
+import Select from './Select'
 
 export type BankAccount = { account_id: string; bank_name: string; account_type: 'savings' | 'current'; account_number: string; ifsc: string; limit_cap_paise: number }
 export type Me = { full_name: string; phone: string; created_at: string; bank_accounts: BankAccount[] }
@@ -133,7 +134,7 @@ export const accountLabel = (account: BankAccount) => `${account.bank_name} ··
 
 /** Which bank account to pay from. Each has its own demo money and spending limit. */
 export function PayFrom({ accounts, value, onChange }: { accounts: BankAccount[]; value: string; onChange: (id: string) => void }) {
-  return <label className="pay-from">Pay from <select value={value} onChange={e => onChange(e.target.value)}>{accounts.map(a => <option key={a.account_id} value={a.account_id}>{accountLabel(a)}, {a.account_type}</option>)}</select></label>
+  return <Select className="pay-from" label="Pay from" value={value} onChange={onChange} options={accounts.map(a => [a.account_id, `${accountLabel(a)}, ${a.account_type}`])} />
 }
 
 function BankCard({ account, holder, onRemove }: { account: BankAccount; holder: string; onRemove?: () => void }) {
@@ -162,7 +163,7 @@ function FirstBank({ me, reload, logOut, onDone }: Account & { onDone: () => voi
   </>
 }
 
-export function ProfilePage({ me, reload, logOut }: Account) {
+export function ProfilePage({ me, reload, logOut, limit }: Account & { limit?: ReactNode }) {
   const [name, setName] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const { busy, error, run } = useSend()
@@ -181,6 +182,7 @@ export function ProfilePage({ me, reload, logOut }: Account) {
       </div>
       <div className="chat-row">{name === null && <button className="link" type="button" onClick={() => setName(me.full_name)}>Change name</button>}<button className="link" type="button" onClick={logOut}>Log out</button></div>
     </div>
+    {limit && <><h2>Paying</h2>{limit}</>}
     <h2>Bank accounts</h2>
     <p className="note">{PRETEND}</p>
     <ul className="bank-cards">{me.bank_accounts.map(a => <BankCard key={a.account_id} account={a} holder={me.full_name}

@@ -2,12 +2,14 @@ import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 're
 import { type AddToCart, CategoryPage, ProductPage, tidy, useRoute } from './Browse'
 import AtlasPay, { type AtlasPayView, type MandateDraft } from './AtlasPay'
 import Chat from './Chat'
-import { type Account, PayFrom, ProfilePage, accountLabel } from './Account'
+import { type Account, ProfilePage, accountLabel } from './Account'
 import About from './About'
 import Hero from './Hero'
 import Clusters from './Clusters'
 import { setScene } from './Festive'
 import Island from './Island'
+import Limit from './Limit'
+import Select from './Select'
 
 type Product = { product_id: string; name: string; category: string; seller: string; price_paise: number; source_candidate_id?: string | null; source_url?: string | null; allowlisted_site?: string | null; selected_options?: string | null; simulation_only?: boolean }
 type Proposal = { proposal_id: string; mandate_id: string; product: Product; policy_status: string; reason_codes: string[] }
@@ -36,13 +38,10 @@ const CATEGORY_OPTIONS: [string, string][] = [
 const STORE_HOSTS = ['flipkart.com', 'reliancedigital.in', 'jiomart.com', 'tatacliq.com', 'amazon.in', 'myntra.com', 'ajio.com', 'gonoise.com'].flatMap(host => [`www.${host}`, host])
 const NO_NEED: Need = { request: '', category: 'other', features: [], budget_rupees: MOST_RUPEES }
 const inr = (paise: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 }).format(paise / 100)
-const grouped = (digits: string) => digits && Number(digits).toLocaleString('en-IN')
 const hostOf = (url: string) => new URL(url).hostname.toLowerCase()
 
 export default function App({ account }: { account: Account }) {
   const [need, setNeed] = useState<Need>(NO_NEED)
-  const [typedTotal, setTotal] = useState<string | null>(null)
-  const [typedPerItem, setPerItem] = useState<string | null>(null)
   const [mandates, setMandates] = useState<Mandate[]>([])
   const [payFromId, setPayFromId] = useState(() => localStorage.getItem('atlas-pay-from'))
   const [wallet, setWallet] = useState<WalletAccount[]>([])
@@ -56,7 +55,6 @@ export default function App({ account }: { account: Account }) {
   const [asked, setAsked] = useState<{ text: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [limitError, setLimitError] = useState('')
   const [payView, setPayView] = useState<AtlasPayView | null>(null)
   const [replacingMandateId, setReplacingMandateId] = useState<string | null>(null)
   const handledCapture = useRef<string | null>(null)
@@ -71,8 +69,6 @@ export default function App({ account }: { account: Account }) {
   const cap = payFrom.limit_cap_paise / 100
 
   const available = customer ? Math.floor(customer.available_paise / 100) : 0
-  const total = typedTotal ?? String(Math.min(cap, available))
-  const perItem = typedPerItem ?? total
 
   const atHome = !route.category && !route.profile && !route.about
   useEffect(() => { setScene(atHome ? 'home' : route.about ? 'about' : 'page') }, [atHome, route.about])
@@ -108,7 +104,7 @@ export default function App({ account }: { account: Account }) {
 
   function choosePayFrom(id: string) {
     localStorage.setItem('atlas-pay-from', id)
-    setPayFromId(id); setTotal(null); setPerItem(null); setLimitError('')
+    setPayFromId(id)
   }
 
   function select(item: SearchCandidate, forNeed: Need) {
@@ -155,15 +151,9 @@ export default function App({ account }: { account: Account }) {
   }
 
   // ---- Spending limit (a mandate). Requested here, approved by the user in ATLAS Pay.
-  function requestLimit(event: FormEvent) {
-    event.preventDefault(); setLimitError('')
-    const all = Number(total), each = Number(perItem)
-    if (!(all >= 1) || !(each >= 1)) { setLimitError('Enter both amounts.'); return }
-    if (all > available) { setLimitError(`This account has ₹${available.toLocaleString('en-IN')} available.`); return }
-    if (all > cap) { setLimitError(`The limit on a ${payFrom.account_type} account can be at most ₹${cap.toLocaleString('en-IN')}.`); return }
-    if (each > all) { setLimitError('The amount per item cannot be more than the total.'); return }
+  function requestLimit(totalPaise: number, perItemPaise: number) {
     pending.current = null
-    askForLimit(all * 100, each * 100)
+    askForLimit(totalPaise, perItemPaise)
   }
 
   // The user sees and approves this in ATLAS Pay. An old limit is revoked only when the new one is approved.
@@ -218,9 +208,9 @@ export default function App({ account }: { account: Account }) {
     pending.current = purchase
     const { item } = purchase
     if (!limit) {
-      const all = Math.min(Number(total) || available, available, cap), each = Math.min(Number(perItem) || all, all)
+      const all = Math.min(available, cap)
       if (all < 1) setPayView({ kind: 'message', text: `${accountLabel(payFrom)} has no demo money left. Pay from another account.` })
-      else askForLimit(all * 100, each * 100, item)
+      else askForLimit(all * 100, all * 100, item)
     } else if (!limit.approved_sellers.includes(hostOf(item.url))) {
       const left = limit.reserve_remaining_paise || Math.min(available, cap) * 100
       askForLimit(left, limit.max_per_transaction_paise, item, limit, `Your current limit does not cover ${hostOf(item.url).replace(/^www\./, '')}. This one replaces it.`)
@@ -302,24 +292,11 @@ export default function App({ account }: { account: Account }) {
     </header>
     <Island api={API} active={route.category} home={atHome} label={route.about ? 'About ATLAS' : route.profile ? 'Profile' : 'Shop'} />
     <main className="page">
-      {route.profile && <ProfilePage {...account} />}
+      {route.profile && <ProfilePage {...account} limit={<Limit accounts={banks} payFrom={payFrom} onPayFrom={choosePayFrom} active={active} available={available} busy={busy} onSet={requestLimit} onOpen={() => setPayView({ kind: 'wallet' })} />} />}
       {route.about && <About limit={active} account={payFrom} />}
       {route.product && <ProductPage key={route.product} api={API} category={route.category!} id={route.product} back={route.listing} onAdd={addToCart} />}
       {route.listing ? <div hidden={Boolean(route.product)}><CategoryPage key={route.listing} api={API} category={route.listing} onAdd={addToCart} /></div> : <div className="home" hidden={!atHome}>
         <Hero onAsk={text => setAsked({ text })} />
-        <section className="limit" aria-label="Spending limit">
-          <PayFrom accounts={banks} value={payFrom.account_id} onChange={choosePayFrom} />
-          {active ? <>
-            <p><b>{inr(active.reserve_remaining_paise)}</b> left to spend</p>
-            <p>Up to {inr(active.max_per_transaction_paise)} per item, until {new Date(active.expires_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })}</p>
-            <button className="link" type="button" onClick={() => setPayView({ kind: 'wallet' })}>Change</button>
-          </> : <form onSubmit={requestLimit}>
-            <p>ATLAS can spend <span className="amount">₹<input aria-label="Most ATLAS can spend in total, in rupees" inputMode="numeric" value={grouped(total)} size={Math.max(2, grouped(total).length)} onChange={e => setTotal(e.target.value.replace(/\D/g, '').slice(0, 5))} /></span> in total, and <span className="amount">₹<input aria-label="Most ATLAS can spend on one item, in rupees" inputMode="numeric" value={grouped(perItem)} size={Math.max(2, grouped(perItem).length)} onChange={e => setPerItem(e.target.value.replace(/\D/g, '').slice(0, 5))} /></span> per item.</p>
-            <button className="button" type="submit" disabled={busy}>Set limit</button>
-            {limitError && <p className="warning" role="alert">{limitError}</p>}
-          </form>}
-        </section>
-
         {chosen && <section className="checkout plain" id="checkout" tabIndex={-1} aria-label="Checkout">
           <div className="checkout-body">
           <div className="checkout-head">
@@ -330,7 +307,7 @@ export default function App({ account }: { account: Account }) {
 
           <form className="confirm" onSubmit={confirmDetails}>
             <p><a href={chosen.url} target="_blank" rel="noreferrer">Open it at the store</a> and copy today’s price and your option.{lastSeen ? ` Last seen at ${inr(lastSeen)}.` : ''}</p>
-            {chosen.capture_source === 'extension' && <label>Product type<select value={need.category} onChange={e => setNeed({ ...need, category: e.target.value })}>{CATEGORY_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
+            {chosen.capture_source === 'extension' && <Select label="Product type" value={need.category} options={CATEGORY_OPTIONS} onChange={category => setNeed({ ...need, category })} />}
             <label>Color, size or model<input value={options} maxLength={160} placeholder="Black, UK 8" onChange={e => { setOptions(e.target.value); setChecked(false) }} /></label>
             <label>Price at the store (₹)<input type="number" min="1" step="0.01" value={price} onChange={e => { setPrice(e.target.value); setChecked(false) }} /></label>
             <label className="tick"><input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} /> I checked the product, option and price at the store</label>
