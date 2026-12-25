@@ -181,7 +181,7 @@
         if (response?.ok) {
           const unknown = response.capture?.seller_trust === 'unknown'
           $('msg').className = 'msg ok'
-          $('msg').textContent = unknown ? 'Added. ⚠ This seller is not on the ATLAS trusted list; it can be paid only if you allow it in a mandate.' : 'Added. ATLAS is open for your review.'
+          $('msg').textContent = unknown ? 'Added. ⚠ This seller is not on the ATLAS trusted list; it can be paid only if you add it to your spending limit in ATLAS.' : 'Added. ATLAS is open for your review.'
           setTimeout(close, unknown ? 3500 : 1800)
         }
         else { $('add').disabled = false; $('msg').className = 'msg err'; $('msg').textContent = response?.detail || 'ATLAS could not add this item.' }

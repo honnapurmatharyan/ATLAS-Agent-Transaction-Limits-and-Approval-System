@@ -24,10 +24,11 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from .categories import CATEGORY_TERMS, canonical_category, infer_category
+from .categories import CATEGORY_TERMS, OTHER, canonical_category, infer_category, tokens
 from .database import append_audit_event, database, json_dump, json_load
 from .india_price import own_price_paise
-from .ranking import category_matches, rank_candidates
+from .intent_reader import read_sentence, strip_budget
+from .ranking import category_matches, feature_match, rank_candidates
 from .seller_trust import assess_url
 from .web_search import search_products
 
@@ -267,6 +268,65 @@ def browse(category: str, saved_only: bool = False) -> tuple[dict, bool]:
         return {"category": key, "items": [], "fetched_at": None}, False
     items, fetched_at = saved
     return {"category": key, "items": items, "fetched_at": fetched_at}, _is_old(fetched_at) and not saved_only
+
+
+# Words that adjust the last request ("cheaper", "in red", "under 1000") instead of naming a new product.
+_REFINING = set(tokens("a an and any about below black but can cheap cheaper cheapest color colour do find for get give have i in "
+                       "instead less like lower max me more need of one ones only or please price rs rupees inr same show some "
+                       "something than that the them these those to under up upto want what with within you"))
+_COLORS = set(tokens("black white blue red green grey gray pink purple yellow orange brown beige gold silver navy maroon"))
+FOUND_LIMIT = 24
+
+
+def _refines(request: str, words: dict) -> bool:
+    known = set(tokens(" ".join([words["brand"] or "", *words["required_features"]]))) | _REFINING | _COLORS
+    return all(token in known or token.isdigit() for token in tokens(strip_budget(request)))
+
+
+def find_saved(request: str, previous: dict | None = None) -> dict:
+    """Answer a typed request from saved products. Uses no search and no AI, and authorizes nothing.
+
+    A request that only adjusts the previous one ("cheaper", "in red") keeps its product type,
+    brand, features and budget. Products must show every stated feature (a colour in the name), and a stated budget
+    leaves out products whose price is unknown.
+    """
+    words = read_sentence(request)
+    category, features = words["category"], list(words["required_features"])
+    budget, text = words["max_price_rupees"], words["search_text"]
+    if previous and category == OTHER and _refines(request, words):
+        category = canonical_category(previous["category"])
+        new = set(tokens(" ".join(features)))
+        dropped = set(tokens(previous.get("brand") or "")) if words["brand"] else set()
+        if new & _COLORS:
+            dropped |= _COLORS - new
+        kept = [f for f in previous["required_features"] if not set(tokens(f)) & dropped]
+        features = list(dict.fromkeys(kept + features))[:6]
+        budget = budget or previous.get("max_price_rupees")
+        words["brand"] = words["brand"] or previous.get("brand")
+        subject = category if category != OTHER else previous.get("search_text") or ""
+        text = " ".join(dict.fromkeys([*features, subject])).strip() or text
+    found = []
+    if category != OTHER or words["brand"]:
+        for name in ([category] if category != OTHER else list(BROWSE_SEARCHES)):
+            saved = _saved(name)
+            for item in saved[0] if saved else []:
+                price = item["indicative_price_paise"]
+                if budget and (price is None or price > budget * 100):
+                    continue
+                name_text = item["name"].replace("at Reliance Digital", " at Reliance Digital")  # "Blackat Reliance Digital"
+                # A colour must be in the name: page text also lists the colours of other options.
+                if all(feature_match(f, name_text, "" if set(tokens(f)) & _COLORS else item["snippet"]) for f in features):
+                    found.append({**item, "category": name})
+    if set(tokens(request)) & {"cheap", "cheaper", "cheapest", "lowest"}:
+        found.sort(key=lambda i: (i["indicative_price_paise"] is None, i["indicative_price_paise"] or 0))
+    else:
+        wanted, turn = set(tokens(text)), Counter()
+        for item in found:  # closest names first, then stores take turns
+            item["_order"] = (-len(wanted & set(tokens(item["name"]))), item["indicative_price_paise"] is None, turn[item["seller"]])
+            turn[item["seller"]] += 1
+        found.sort(key=lambda i: i.pop("_order"))
+    return {"category": category, "brand": words["brand"], "required_features": features, "max_price_rupees": budget,
+            "search_text": text[:500], "total": len(found), "items": found[:FOUND_LIMIT]}
 
 
 def choose_item(category: str, item_id: str) -> dict:

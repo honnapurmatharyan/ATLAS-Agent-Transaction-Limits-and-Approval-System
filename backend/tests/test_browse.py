@@ -123,6 +123,38 @@ class BrowseTests(unittest.TestCase):
             browse.refresh("mouse")
         self.assertEqual(len(browse._saved("mouse")[0]), 50)
 
+    def find(self, request, previous=None):
+        with patch("atlas.browse.search_products", side_effect=AssertionError("must not search")), \
+                patch("atlas.ai_client.generate_json", side_effect=AssertionError("must not use the AI")):
+            response = self.client.post("/api/find", json={"request": request, "previous": previous})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def test_chat_finds_saved_products_and_follows_up(self):
+        def item(number, name, price, seller="Flipkart"):
+            return {"item_id": str(number), "name": name, "title": name, "url": f"https://www.flipkart.com/m/p/itm{number}",
+                    "snippet": "", "seller": seller, "image_url": None, "indicative_price_paise": price}
+        saved = [item(1, "Logitech M221 Wireless Mouse Black", 89_900), item(2, "HP 150 Wired Mouse Black", 29_900),
+                 item(3, "Dell WM126 Wireless Mouse White", 69_900), item(4, "Razer Wireless Mouse Black", 499_900),
+                 item(5, "Lenovo 300 Wireless Mouse Black", None, "Amazon India")]
+        with browse.database() as conn:
+            conn.execute("INSERT OR REPLACE INTO browse_cache(category,items_json,fetched_at) VALUES ('mouse',?,?)",
+                         (browse.json_dump(saved), "2020-01-01T00:00:00+00:00"))
+            conn.commit()
+        saved[2]["snippet"] = "Also available in Black"  # another option's colour is not this product's
+        ids = lambda result: [i["item_id"] for i in result["items"]]
+        first = self.find("wireless mouse under 1500")
+        self.assertEqual((set(ids(first)), first["items"][0]["category"]), ({"1", "3"}, "mouse"))  # no unknown prices
+        white = self.find("in white", first)
+        self.assertEqual((ids(white), white["max_price_rupees"]), (["3"], 1500))
+        self.assertEqual(ids(self.find("black instead", white)), ["1"])
+        self.assertEqual(ids(self.find("cheaper", first)), ["3", "1"])
+        self.assertEqual(ids(self.find("something from Logitech")), ["1"])
+        # A new product is never answered with the last one.
+        bottle = self.find("steel water bottle", first)
+        self.assertEqual((bottle["category"], bottle["items"]), ("other", []))
+        self.assertIn("bottle", self.find("under 500", bottle)["search_text"])
+
     def test_scrolling_into_an_unsaved_category_never_searches(self):
         with patch("atlas.browse.search_products", side_effect=AssertionError("must not search")):
             response = self.client.get("/api/browse/mouse?saved_only=true")

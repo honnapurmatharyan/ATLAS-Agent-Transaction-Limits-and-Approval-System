@@ -170,6 +170,34 @@ class BrowseCategory(BaseModel):
     fetched_at: datetime | None = None
 
 
+class FindPrevious(BaseModel):
+    """What the last chat request was read as, so "cheaper" or "in red" can adjust it."""
+    category: str = Field(min_length=1, max_length=80)
+    brand: str | None = Field(default=None, max_length=60)
+    required_features: list[str] = Field(default_factory=list, max_length=6)
+    max_price_rupees: int | None = Field(default=None, gt=0, le=1_000_000)
+    search_text: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def known_category(self):
+        self.category = _known_category(self.category)
+        return self
+
+
+class FindRequest(BaseModel):
+    request: str = Field(min_length=2, max_length=500)
+    previous: FindPrevious | None = None
+
+
+class FoundItem(BrowseItem):
+    category: str
+
+
+class FindResult(FindPrevious):
+    total: int
+    items: list[FoundItem]
+
+
 class BrowseCover(BaseModel):
     category: str
     item_count: int

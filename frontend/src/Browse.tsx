@@ -5,19 +5,19 @@ type CategoryData = { category: string; items: BrowseItem[]; fetched_at: string 
 type Cover = { category: string; item_count: number; image_url: string | null }
 
 // Shop order: what people browse most comes first. Keys match backend/atlas/categories.py.
-const CATEGORIES: { key: string; label: string; blurb: string; icon: string }[] = [
-  { key: 'phone', label: 'Phones', blurb: '5G phones', icon: 'M8 2h8a1.5 1.5 0 0 1 1.5 1.5v17A1.5 1.5 0 0 1 16 22H8a1.5 1.5 0 0 1-1.5-1.5v-17A1.5 1.5 0 0 1 8 2ZM11 19h2' },
-  { key: 'laptop', label: 'Laptops', blurb: 'Work and study', icon: 'M5 5h14v10H5zM2 19h20l-2-4H4z' },
-  { key: 'headphones', label: 'Headphones', blurb: 'Over-ear and buds', icon: 'M4 15v-3a8 8 0 0 1 16 0v3M4 14h3v6H5a1 1 0 0 1-1-1zM20 14h-3v6h2a1 1 0 0 0 1-1z' },
-  { key: 'watch', label: 'Watches', blurb: 'Smart and classic', icon: 'M12 6a6 6 0 1 1 0 12 6 6 0 0 1 0-12ZM9 6l.6-4h4.8L15 6M9 18l.6 4h4.8l.6-4M12 9v3l2 1.5' },
-  { key: 'shoes', label: 'Shoes', blurb: 'Running and casual', icon: 'M3 8v9h18v-2c0-2-2-2.5-4-3l-5-4-2 2c-2 1-5 1-7-2ZM3 14h18M11 10l1.5-1.5M13.5 12l1.5-1.5' },
-  { key: 'backpack', label: 'Backpacks', blurb: 'College and travel', icon: 'M6 10a6 6 0 0 1 12 0v11H6zM9.5 4.5V3h5v1.5M9 14h6v4H9zM9.5 10h5' },
-  { key: 'tablet', label: 'Tablets', blurb: 'Android and iPad', icon: 'M5 3h14v18H5zM11 18h2' },
-  { key: 'speaker', label: 'Speakers', blurb: 'Portable Bluetooth', icon: 'M6 2h12v20H6zM12 11a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7ZM12 5.5v1' },
-  { key: 'power bank', label: 'Power banks', blurb: '10,000 mAh and up', icon: 'M6 3h12v18H6zM13 7l-3 5h4l-3 5' },
-  { key: 'mouse', label: 'Mice', blurb: 'Wireless and wired', icon: 'M12 3a5.5 5.5 0 0 1 5.5 5.5v7a5.5 5.5 0 0 1-11 0v-7A5.5 5.5 0 0 1 12 3ZM12 6v4' },
-  { key: 'keyboard', label: 'Keyboards', blurb: 'Wireless and gaming', icon: 'M2 6h20v12H2zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10' },
-  { key: 'monitor', label: 'Monitors', blurb: '24 and 27 inch', icon: 'M3 4h18v12H3zM12 16v4M8 20h8' },
+const CATEGORIES: { key: string; label: string; icon: string }[] = [
+  { key: 'phone', label: 'Phones', icon: 'M8 2h8a1.5 1.5 0 0 1 1.5 1.5v17A1.5 1.5 0 0 1 16 22H8a1.5 1.5 0 0 1-1.5-1.5v-17A1.5 1.5 0 0 1 8 2ZM11 19h2' },
+  { key: 'laptop', label: 'Laptops', icon: 'M5 5h14v10H5zM2 19h20l-2-4H4z' },
+  { key: 'headphones', label: 'Headphones', icon: 'M4 15v-3a8 8 0 0 1 16 0v3M4 14h3v6H5a1 1 0 0 1-1-1zM20 14h-3v6h2a1 1 0 0 0 1-1z' },
+  { key: 'watch', label: 'Watches', icon: 'M12 6a6 6 0 1 1 0 12 6 6 0 0 1 0-12ZM9 6l.6-4h4.8L15 6M9 18l.6 4h4.8l.6-4M12 9v3l2 1.5' },
+  { key: 'shoes', label: 'Shoes', icon: 'M3 8v9h18v-2c0-2-2-2.5-4-3l-5-4-2 2c-2 1-5 1-7-2ZM3 14h18M11 10l1.5-1.5M13.5 12l1.5-1.5' },
+  { key: 'backpack', label: 'Backpacks', icon: 'M6 10a6 6 0 0 1 12 0v11H6zM9.5 4.5V3h5v1.5M9 14h6v4H9zM9.5 10h5' },
+  { key: 'tablet', label: 'Tablets', icon: 'M5 3h14v18H5zM11 18h2' },
+  { key: 'speaker', label: 'Speakers', icon: 'M6 2h12v20H6zM12 11a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7ZM12 5.5v1' },
+  { key: 'power bank', label: 'Power banks', icon: 'M6 3h12v18H6zM13 7l-3 5h4l-3 5' },
+  { key: 'mouse', label: 'Mice', icon: 'M12 3a5.5 5.5 0 0 1 5.5 5.5v7a5.5 5.5 0 0 1-11 0v-7A5.5 5.5 0 0 1 12 3ZM12 6v4' },
+  { key: 'keyboard', label: 'Keyboards', icon: 'M2 6h20v12H2zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10' },
+  { key: 'monitor', label: 'Monitors', icon: 'M3 4h18v12H3zM12 16v4M8 20h8' },
 ]
 const WALLET_PAISE = 2_000_000
 const rupees = (paise: number) => `₹${Math.round(paise / 100).toLocaleString('en-IN')}`
@@ -44,7 +44,15 @@ function Icon({ path }: { path: string }) {
 }
 
 /** A store photo, or the category's icon when there is none or it does not load. */
-function Photo({ url, icon, lazy }: { url?: string | null; icon: string; lazy?: boolean }) {
+/** Store page titles carry sales text ("Buy … Online at …", "… Price in India"). Display only: the checks use the full title. */
+export function tidy(title: string) {
+  const short = title.replace(/^\s*buy\s+/i, '').replace(/\s*(?:[-|:,]\s*)?(?:Rs\.?\s?[\d,]+\s*)?(?:Price in India|Online at |Online in India|at Best Price|\bat Reliance Digital|- Buy ).*$/i, '').replace(/[\s\-|:,]+$/, '')
+  return short.length >= 6 ? short : title
+}
+
+export const iconFor = (category: string) => (CATEGORIES.find(c => c.key === category) ?? CATEGORIES[0]).icon
+
+export function Photo({ url, icon, lazy }: { url?: string | null; icon: string; lazy?: boolean }) {
   const [failed, setFailed] = useState(false)
   if (!url || failed) return <span className="photo photo-icon"><Icon path={icon} /></span>
   return <span className="photo"><img src={url} alt="" loading={lazy ? 'lazy' : 'eager'} referrerPolicy="no-referrer" onError={() => setFailed(true)} /></span>
@@ -71,10 +79,9 @@ export function CategoryGrid({ api }: { api: string }) {
   }, [api])
   return <section className="cat-section" aria-labelledby="cat-title">
     <h2 id="cat-title">Shop by category</h2>
-    <p>Just looking? Browse real products from trusted Indian stores.</p>
     <div className="cat-grid">{CATEGORIES.map(c => <a className="cat-tile" key={c.key} href={hashFor(c.key)}>
       <Photo key={covers[c.key]?.image_url ?? 'icon'} url={covers[c.key]?.image_url} icon={c.icon} />
-      <span className="cat-text"><b>{c.label}</b><small>{c.blurb}</small></span>
+      <b>{c.label}</b>
     </a>)}</div>
   </section>
 }
@@ -105,15 +112,12 @@ function shuffled(cards: Card[]): Card[] {
 const ItemCard = memo(function ItemCard({ id, card, busy, locked, onChoose }: { id: string; card: Card; busy: boolean; locked: boolean; onChoose: (id: string, card: Card) => void }) {
   const price = priceOf(card)
   return <li className="item-card">
-    <Photo url={card.image_url} icon={CATEGORIES.find(c => c.key === card.from)!.icon} lazy />
+    <Photo url={card.image_url} icon={iconFor(card.from)} lazy />
     <div className="item-body">
-      <h3 title={card.name}>{card.name}</h3>
-      <strong>{price ? rupees(price) : 'See price at store'}</strong>
-      <small>{card.seller}{(price ?? 0) > WALLET_PAISE && ' · over the demo wallet'}</small>
-      <div className="item-actions">
-        <button className="primary" type="button" disabled={locked} aria-label={`Choose ${card.name}`} onClick={() => onChoose(id, card)}>{busy ? 'Opening…' : 'Choose'}</button>
-        <a href={card.url} target="_blank" rel="noreferrer" aria-label={`View ${card.name} at ${card.seller}`}>View at store ↗</a>
-      </div>
+      <h3 title={card.name}><a href={card.url} target="_blank" rel="noreferrer">{tidy(card.name)}</a></h3>
+      <strong className={price ? undefined : 'no-price'}>{price ? rupees(price) : 'See price at store'}</strong>
+      <small>{card.seller}</small>
+      <button className="button" type="button" disabled={locked} aria-label={`Choose ${card.name}`} onClick={() => onChoose(id, card)}>{busy ? 'Opening…' : 'Choose'}</button>
     </div>
   </li>
 })
@@ -198,16 +202,16 @@ export function CategoryPage({ api, category, onChoose }: { api: string; categor
   return <section className="browse" aria-labelledby="browse-title">
     <div className="browse-head">
       <div><h1 id="browse-title">{info.label}</h1>
-        <p>{data?.fetched_at ? `${data.items.length} products from ${new Set(data.items.map(i => i.seller)).size} trusted stores. Prices were seen on ${new Date(data.fetched_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })} and can change.` : info.blurb}<br />Want something specific? <a href="#/search">Describe it and ATLAS will search the web</a></p></div>
+        {data?.fetched_at && <p>{data.items.length} products. Prices seen {new Date(data.fetched_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })}.</p>}</div>
       {own.length > 0 && <div className="browse-tools">
-        <label className="browse-check"><input type="checkbox" checked={walletOnly} onChange={e => { setWalletOnly(e.target.checked); setShown(BATCH) }} /> Within ₹20,000 demo wallet</label>
+        <label className="browse-check"><input type="checkbox" checked={walletOnly} onChange={e => { setWalletOnly(e.target.checked); setShown(BATCH) }} /> Under ₹20,000</label>
         <label className="browse-sort">Sort by <select value={sort} onChange={e => { setSort(e.target.value); setShown(BATCH) }}><option value="mixed">Mixed</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option></select></label>
       </div>}
     </div>
-    {chooseError && <p className="browse-note" role="alert">{chooseError}</p>}
+    {chooseError && <p className="warning" role="alert">{chooseError}</p>}
     {!data && !error && <div className="item-grid" role="status" aria-label={`Loading ${info.label}`}>{Array.from({ length: 8 }, (_, i) => <div className="item-card item-loading" key={i} />)}</div>}
-    {!data && error && <div className="browse-empty"><b>{info.label} could not be loaded</b><p>{error}</p><button className="secondary" type="button" onClick={() => setAttempt(n => n + 1)}>Try again</button></div>}
-    {data && !own.some(fits) && <div className="browse-empty"><b>{walletOnly ? `No ${info.label.toLowerCase()} here fit the ₹20,000 demo wallet` : `No ${info.label.toLowerCase()} to show right now`}</b><p>{walletOnly ? 'Untick the filter to see every product.' : 'Describe what you want in the search box on the home page instead.'}</p></div>}
+    {!data && error && <div className="browse-empty"><b>{info.label} could not be loaded</b><p>{error}</p><button className="button" type="button" onClick={() => setAttempt(n => n + 1)}>Try again</button></div>}
+    {data && !own.some(fits) && <div className="browse-empty"><b>{walletOnly ? `No ${info.label.toLowerCase()} under ₹20,000` : `No ${info.label.toLowerCase()} to show right now`}</b><p>{walletOnly ? 'Untick the filter to see every product.' : 'Ask for a product in the chat instead.'}</p></div>}
     {visible.map((section, n) => {
       const cards = section.cards.slice(0, Math.max(0, left))
       left -= section.cards.length

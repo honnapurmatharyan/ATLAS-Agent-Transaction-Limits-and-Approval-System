@@ -29,7 +29,7 @@ On a shop that isn't built in, click the toolbar icon. The popup shows how ATLAS
 - **Unknown**: you see a warning and a **Turn on for this site** button. Chrome asks for permission on that one site only. Use **Turn off for this site** to remove it again.
 - **Blocked**: look-alike or unsafe sites (for example `amaz0n-deals.in`) cannot be turned on, and the backend refuses captures from them anyway.
 
-Capturing from an unknown seller does not make it payable. It can only be paid if you tick it when you create a mandate.
+Capturing from an unknown seller does not make it payable. It can only be paid if you add that seller to your spending limit in ATLAS.
 
 After updating the extension files, click **Reload** on `chrome://extensions`.
 
@@ -38,7 +38,7 @@ After updating the extension files, click **Reload** on `chrome://extensions`.
 1. On a store page where capture is on, you click Add to cart. The extension stops the store's action.
 2. A small ATLAS panel shows the product, the price read from the page (structured product data first, then page meta tags) and the options it detected. You can correct them.
 3. **Add to ATLAS cart** sends them to your local ATLAS and opens it. ATLAS re-checks the seller with the same trust rules as search.
-4. In ATLAS you confirm the price and options, then the normal mandate → policy gate → your approval → fake-money payment flow runs.
+4. In ATLAS you confirm the price and options, then the normal spending limit, policy check, your approval and fake-money payment follow.
 
 ## Limits
 

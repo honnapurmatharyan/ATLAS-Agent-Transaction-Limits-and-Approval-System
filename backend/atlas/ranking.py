@@ -22,6 +22,7 @@ FEATURE_ALIASES = {
     "leather upper": ("leather upper", "leather"),
     "laptop compartment": ("laptop compartment", "laptop sleeve", "laptop pocket"),
     "noise cancellation": ("noise cancellation", "noise cancelling", "anc"),
+    "noise cancelling": ("noise cancellation", "noise cancelling", "anc"),
 }
 
 
@@ -48,7 +49,7 @@ def _coverage(terms: list[str], text: str) -> float:
     return sum(token in available for token in terms) / len(terms)
 
 
-def _feature_match(feature: str, title: str, snippet: str) -> bool:
+def feature_match(feature: str, title: str, snippet: str) -> bool:
     aliases = FEATURE_ALIASES.get(normalize(feature), (feature,))
     title_tokens, snippet_tokens = set(_tokens(title)), set(_tokens(snippet))
     for alias in aliases:
@@ -91,7 +92,7 @@ def rank_candidates(
             category_evidence = "none"
             is_category_match = category_key == OTHER and category_matches(f"{title} {snippet}", OTHER)
 
-        matched = [feature for feature in required_features if _feature_match(feature, title, snippet)]
+        matched = [feature for feature in required_features if feature_match(feature, title, snippet)]
         missing = [feature for feature in required_features if feature not in matched]
         title_identity = _coverage(identity_terms, title)
         snippet_identity = _coverage(identity_terms, snippet)

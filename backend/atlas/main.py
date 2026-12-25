@@ -22,8 +22,8 @@ from .cart_capture import dismiss_capture, extension_origin, is_extension_reques
 from .categories import canonical_category, is_known_category
 from .schemas import (AgentIntentRequest, AgentIntentSuggestion, AgentRerankRequest, AgentRerankResult,
                       AgentSearchResult, BrowseCategory, BrowseChoice,
-                      BrowseCover, CartCaptureInput)
-from .browse import UnknownCategoryError, browse, choose_item, covers, refresh_quietly
+                      BrowseCover, CartCaptureInput, FindRequest, FindResult)
+from .browse import UnknownCategoryError, browse, choose_item, covers, find_saved, refresh_quietly
 from .agent import keyword_search, looks_like_listing_page, rerank_with_ai, suggest_intent
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -138,6 +138,12 @@ def agent_search(payload: ProductSearchRequest) -> dict:
 def browse_covers() -> list[dict]:
     """One saved photo per category for the home page. Runs no search."""
     return covers()
+
+
+@app.post("/api/find", response_model=FindResult)
+def find_products(payload: FindRequest) -> dict:
+    """The chat's first step: saved products that fit a typed request. Runs no search and no AI."""
+    return find_saved(payload.request, payload.previous.model_dump() if payload.previous else None)
 
 
 @app.get("/api/browse/{category}", response_model=BrowseCategory)
