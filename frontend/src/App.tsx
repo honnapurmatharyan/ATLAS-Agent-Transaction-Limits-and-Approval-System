@@ -12,6 +12,7 @@ import Clusters from './Clusters'
 import { setScene } from './Festive'
 import Island from './Island'
 import Limit from './Limit'
+import Money from './Money'
 import Orders from './Orders'
 import Select from './Select'
 
@@ -82,7 +83,7 @@ export default function App({ account }: { account: Account }) {
 
   const available = customer ? Math.floor(customer.available_paise / 100) : 0
 
-  const atHome = !route.category && !route.profile && !route.about && !route.cart && !route.orders
+  const atHome = !route.category && !route.profile && !route.about && !route.cart && !route.orders && !route.money
   useEffect(() => { setScene(atHome ? 'home' : route.about ? 'about' : 'page') }, [atHome, route.about])
   useEffect(() => () => setScene('login'), []) // logged out
 
@@ -328,13 +329,14 @@ export default function App({ account }: { account: Account }) {
   const lastSeen = chosen?.page_price_paise ?? chosen?.indicative_price_paise
 
   return <>
-    <Header name={account.me.full_name} profile={account.me.created_at} money={customer ? inr(customer.balance_paise) : null} cartCount={cart?.count ?? 0} page={route.about ? 'about' : route.profile ? 'profile' : route.orders ? 'orders' : route.cart ? 'cart' : null} onMoney={() => setPayView({ kind: 'wallet' })}>
-      <Island api={API} active={route.category} home={atHome} label={route.about ? 'About ATLAS' : route.profile ? 'Profile' : route.orders ? 'Orders' : route.cart ? 'Cart' : 'Shop'} />
+    <Header name={account.me.full_name} profile={account.me.created_at} money={customer ? inr(customer.balance_paise) : null} cartCount={cart?.count ?? 0} page={route.about ? 'about' : route.profile ? 'profile' : route.orders ? 'orders' : route.cart ? 'cart' : route.money ? 'money' : null}>
+      <Island api={API} active={route.category} home={atHome} label={route.about ? 'About ATLAS' : route.profile ? 'Profile' : route.orders ? 'Orders' : route.cart ? 'Cart' : route.money ? 'Demo money' : 'Shop'} />
     </Header>
     <main className="page">
-      {route.profile && <ProfilePage {...account} limit={<Limit accounts={banks} payFrom={payFrom} onPayFrom={choosePayFrom} active={active} available={available} busy={busy} onSet={requestLimit} onOpen={() => setPayView({ kind: 'wallet' })} />} />}
+      {route.profile && <ProfilePage {...account} limit={<Limit accounts={banks} payFrom={payFrom} onPayFrom={choosePayFrom} active={active} available={available} busy={busy} error={chosen ? '' : error} onSet={requestLimit} onRemove={revokeMandate} />} />}
       {route.cart && <Cart cart={cart} left={active?.reserve_remaining_paise ?? null} busy={busy} error={cartError} onQuantity={changeQuantity} onPay={() => { setCartError(''); buy('cart') }}
         payFrom={<PayFrom accounts={banks} value={payFrom.account_id} onChange={choosePayFrom} />} />}
+      {route.money && <Money holder={account.me.full_name} accounts={banks} payFrom={payFrom} onPayFrom={choosePayFrom} wallet={customer} ledger={ledger.filter(e => e.account_id === customer?.account_id)} />}
       {route.orders && <Orders key={happened} accounts={banks} />}
       {route.about && <About limit={active} account={payFrom} />}
       {route.product && <ProductPage key={route.product} api={API} category={route.category!} id={route.product} back={route.listing} onAdd={addToCart} onBuy={buyNow} />}

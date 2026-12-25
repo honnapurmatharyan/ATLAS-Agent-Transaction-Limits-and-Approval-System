@@ -47,7 +47,7 @@ void main(){
   float out_ = (1. - exp(-2.6 * max(t, 0.))) * burst.z;
   vec2 p = burst.xy + vec2(way.x / aspect, way.y) * out_ + vec2(.006 / aspect * t * t, -.03 * t * t);
   float left = clamp(1. - age / life, 0., 1.), blink = age > .9 ? .45 + .55 * step(.4, h(s + floor(age * 22.))) : 1.;
-  gl_Position = vec4(p, 0., 1.); gl_PointSize = scale * (k == 0. ? 3.6 : mix(2.9, 1.3, k)); where = vec3(p * .5 + .5, 0.);
+  gl_Position = vec4(p, 0., 1.); gl_PointSize = scale * (k == 0. ? 4.2 : mix(3.3, 1.4, k)); where = vec3(p * .5 + .5, 0.);
   vec3 c = mix(tint, vec3(1., .95, .85), clamp(1. - age * 1.6, 0., 1.) + (k == 0. ? .35 : 0.));
   glow = vec4(c, t < 0. ? 0. : pow(left, 1.4) * blink * (k == 0. ? 1. : (.75 * (1. - k) * (1. - k))));
 }`
@@ -59,7 +59,7 @@ void main(){
   color = vec4(glow.rgb, glow.a * open * mix(smoothstep(1., .3, d), pow(max(0., 1. - d), 2.), haze));
 }`
 // Where in the sky (across and up, from -1 to 1), how large, when in the cycle, and the colour.
-const SHOW = [[.16, .52, .34, 0, 1, .7, .32], [.46, .62, .26, 1.3, 1, .87, .62], [-.3, .6, .26, 2.5, .95, .3, .3], [.2, .56, .36, 5.2, 1, .76, .4], [-.24, .5, .24, 5.7, 1, .5, .36], [.5, .54, .24, 7.4, 1, .9, .7]], CYCLE = 10.5
+const SHOW = [[.16, .42, .36, 0, 1, .7, .32], [.46, .5, .28, 1.3, 1, .87, .62], [-.3, .48, .28, 2.5, .95, .3, .3], [.2, .44, .38, 5.2, 1, .76, .4], [-.24, .42, .3, 5.8, 1, .5, .36], [.5, .44, .26, 7.4, 1, .9, .7]], CYCLE = 10.5
 
 export function startScene(canvas: HTMLCanvasElement, still: boolean) {
   const context = canvas.getContext('webgl2', { alpha: false, antialias: false, powerPreference: 'low-power' })
