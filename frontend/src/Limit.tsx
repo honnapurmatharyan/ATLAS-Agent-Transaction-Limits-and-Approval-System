@@ -4,7 +4,7 @@ import { type BankAccount, PayFrom } from './Account'
 import { inr, useCount } from './depth'
 
 type Active = { max_total_paise: number; amount_spent_paise: number; reserve_remaining_paise: number; max_per_transaction_paise: number; expires_at: string }
-type Props = { accounts: BankAccount[]; payFrom: BankAccount; onPayFrom: (id: string) => void; active: Active | null; available: number; busy: boolean; error: string; onSet: (totalPaise: number, perItemPaise: number) => void; onRemove: () => void }
+type Props = { accounts: BankAccount[]; payFrom: BankAccount; onPayFrom: (id: string) => void; active: Active | null; /** The largest limit this account can have now, and what it paid in the last 30 days, in paise. */ room: number; spent: number; busy: boolean; error: string; onSet: (totalPaise: number, perItemPaise: number) => void; onRemove: () => void }
 
 const grouped = (digits: string) => digits && Number(digits).toLocaleString('en-IN')
 const ROUND = 2 * Math.PI * 86 * .75 // the scale covers three quarters of the circle
@@ -23,27 +23,26 @@ function Gauge({ part, amount, note }: { part: number; amount: number; note: str
   </div>
 }
 
-function Amount({ label, name, value, most, onChange }: { label: string; name: string; value: string; most: number; onChange: (digits: string) => void }) {
+export function Amount({ label, name, value, most, onChange }: { label: string; name: string; value: string; most: number; onChange: (digits: string) => void }) {
   return <div className="fader">
     <span>{label}</span><span className="amount">₹<input aria-label={name} inputMode="numeric" value={grouped(value)} size={Math.max(2, grouped(value).length)} onChange={e => onChange(e.target.value.replace(/\D/g, '').slice(0, 5))} /></span>
     <input type="range" aria-label={`${name}, slider`} min={0} max={Math.max(100, most)} step={100} value={Math.min(most, Number(value))} style={{ '--at': `${Math.min(1, Number(value) / Math.max(1, most)) * 100}%` } as React.CSSProperties} onChange={e => onChange(String(Math.max(1, Number(e.target.value))))} />
   </div>
 }
 
-export default function Limit({ accounts, payFrom, onPayFrom, active, available, busy, error: failed, onSet, onRemove }: Props) {
+export default function Limit({ accounts, payFrom, onPayFrom, active, room, spent, busy, error: failed, onSet, onRemove }: Props) {
   const [typedTotal, setTotal] = useState<string | null>(null)
   const [typedPerItem, setPerItem] = useState<string | null>(null)
   const [error, setError] = useState('')
-  const cap = payFrom.limit_cap_paise / 100, most = Math.min(cap, available)
+  const cap = payFrom.limit_cap_paise / 100, most = Math.floor(room / 100)
   const total = typedTotal ?? String(most), perItem = typedPerItem ?? total
 
   function submit(event: FormEvent) {
     event.preventDefault(); setError('')
     const all = Number(total), each = Number(perItem)
     if (!(all >= 1) || !(each >= 1)) setError('Enter both amounts.')
-    else if (all > available) setError(`This account has ₹${available.toLocaleString('en-IN')} available.`)
-    else if (all > cap) setError(`The limit on a ${payFrom.account_type} account can be at most ₹${cap.toLocaleString('en-IN')}.`)
-    else if (each > all) setError('The amount per item cannot be more than the total.')
+    else if (all > most) setError(`The limit on this account can be at most ₹${most.toLocaleString('en-IN')} now.`)
+    else if (each > all) setError('The amount for one payment cannot be more than the total.')
     else onSet(all * 100, each * 100)
   }
   function changeTotal(digits: string) { setTotal(digits); if (Number(perItem) > Number(digits)) setPerItem(digits) }
@@ -56,15 +55,16 @@ export default function Limit({ accounts, payFrom, onPayFrom, active, available,
       {active ? <>
         <dl className="facts">
           <div><dt>Spent so far</dt><dd>{inr(active.amount_spent_paise)}</dd></div>
-          <div><dt>Most for one item</dt><dd>{inr(active.max_per_transaction_paise)}</dd></div>
+          <div><dt>Most in one payment</dt><dd>{inr(active.max_per_transaction_paise)}</dd></div>
           <div><dt>Ends on</dt><dd>{new Date(active.expires_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</dd></div>
         </dl>
         <button className="button quiet" type="button" disabled={busy} onClick={onRemove}>Remove limit</button>
       </> : <form onSubmit={submit}>
         <Amount label="ATLAS can spend in total" name="Most ATLAS can spend in total, in rupees" value={total} most={most} onChange={changeTotal} />
-        <Amount label="And on one item" name="Most ATLAS can spend on one item, in rupees" value={perItem} most={Math.min(most, Number(total))} onChange={setPerItem} />
-        <button className="button" type="submit" disabled={busy}>Set limit</button>
+        <Amount label="And in one payment" name="Most ATLAS can spend in one payment, in rupees" value={perItem} most={Math.min(most, Number(total))} onChange={setPerItem} />
+        <button className="button" type="submit" disabled={busy || most < 1}>Set limit</button>
       </form>}
+      <p className="note">A {payFrom.account_type} account can spend ₹{cap.toLocaleString('en-IN')} in any 30 days, whichever limit it had.{spent > 0 && ` ${inr(spent)} of that is used.`}</p>
       {(error || failed) && <p className="warning" role="alert">{error || failed}</p>}
     </div>
   </section>

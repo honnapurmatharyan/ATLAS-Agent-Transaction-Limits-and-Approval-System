@@ -30,6 +30,7 @@ CODE_TRIES = 5
 RESEND_AFTER = timedelta(seconds=30)
 MAX_ADDRESSES = 10
 CODE_WINDOW, CODES_PER_WINDOW = timedelta(minutes=15), 5
+CODES_FOR_ALL_NUMBERS = 10  # in the same window: every code goes to the one owner, whichever number was typed
 
 
 class ProfileStoreError(RuntimeError):
@@ -130,6 +131,9 @@ def initialize_profile_store() -> None:
         CREATE TABLE IF NOT EXISTS telegram_owner (
           owner_id INTEGER PRIMARY KEY CHECK(owner_id=1), encrypted_chat BLOB NOT NULL, linked_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS telegram_linker (
+          owner_id INTEGER PRIMARY KEY CHECK(owner_id=1), user_id TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS addresses (
           address_id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES profiles(user_id) ON DELETE CASCADE,
           encrypted_payload BLOB NOT NULL, used_at TEXT NOT NULL
@@ -201,6 +205,8 @@ def start_login(full_name: str, phone: str) -> str:
         if len(asked) >= CODES_PER_WINDOW:
             minutes = int((asked[0] + CODE_WINDOW - now).total_seconds() // 60) + 1
             raise CodeWaitError(f"Too many codes were asked for. Try again in {minutes} minute{'s' if minutes > 1 else ''}.")
+        if conn.execute("SELECT COUNT(*) FROM login_codes").fetchone()[0] >= CODES_FOR_ALL_NUMBERS:
+            raise CodeWaitError("Too many codes were asked for on this computer. Try again in 15 minutes.")
         conn.execute("UPDATE login_codes SET ended=1 WHERE phone_key=?", (key,))
         conn.execute("INSERT INTO login_codes(challenge_hash,phone_key,encrypted_payload,code_hash,created_at,expires_at) VALUES(?,?,?,?,?,?)",
                      (_token_hash(challenge), key, _seal(full_name, phone), NO_CODE,
@@ -270,16 +276,37 @@ def owner_chat() -> int | None:
     return int(_unprotect(row["encrypted_chat"])) if row else None
 
 
-def set_owner_chat(chat_id: int) -> bool:
-    """False when there is one already. It has to be disconnected first, so nobody can take over silently."""
+def set_owner_chat(chat_id: int, user_id: str | None = None) -> bool:
+    """False when there is one already. It has to be disconnected first, so nobody can take over silently.
+    user_id is the profile that connected it; the connecting script has none."""
     with _connect() as conn:
-        return conn.execute("INSERT OR IGNORE INTO telegram_owner VALUES (1,?,?)",
-                            (_protect(str(chat_id).encode()), datetime.now(UTC).isoformat())).rowcount == 1
+        new = conn.execute("INSERT OR IGNORE INTO telegram_owner VALUES (1,?,?)",
+                           (_protect(str(chat_id).encode()), datetime.now(UTC).isoformat())).rowcount == 1
+        if new:
+            conn.execute("DELETE FROM telegram_linker")
+            if user_id:
+                conn.execute("INSERT INTO telegram_linker VALUES (1,?)", (user_id,))
+        return new
+
+
+def remember_linker(user_id: str) -> None:
+    """For a chat connected before ATLAS recorded who connected it."""
+    with _connect() as conn:
+        conn.execute("INSERT OR IGNORE INTO telegram_linker SELECT 1,? FROM telegram_owner", (user_id,))
+
+
+def may_unlink_owner_chat(user_id: str) -> bool:
+    """Only the profile that connected the chat, or the first profile on this computer when none is recorded."""
+    with _connect() as conn:
+        row = (conn.execute("SELECT user_id FROM telegram_linker JOIN profiles USING(user_id)").fetchone()
+               or conn.execute("SELECT user_id FROM profiles ORDER BY created_at LIMIT 1").fetchone())
+    return bool(row) and row["user_id"] == user_id
 
 
 def forget_owner_chat() -> None:
     with _connect() as conn:
         conn.execute("DELETE FROM telegram_owner")
+        conn.execute("DELETE FROM telegram_linker")
 
 
 def list_addresses(user_id: str) -> list[dict]:

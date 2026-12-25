@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from atlas import database
 from atlas.cart_capture import DEFAULT_EXTENSION_ID
+from atlas.main import app, require_login
 from atlas.schemas import MandateCreate, PurchaseIntent, PurchaseRequest
 from signed_in import HOME, signed_in_client, user_service
 
@@ -62,6 +63,30 @@ class CartCaptureTests(unittest.TestCase):
         self.assertTrue(latest["category_match"])
         self.assertEqual(self.client.post(f"/api/cart/captures/{latest['candidate_id']}/dismiss").status_code, 200)
         self.assertIsNone(self.client.get("/api/cart/latest").json()["capture"])
+
+    def test_a_captured_item_belongs_to_one_profile(self):
+        def seen(user):
+            app.dependency_overrides[require_login] = lambda: user
+            return self.client.get("/api/cart/latest").json()["capture"]
+        self.client.post("/api/cart/capture", json=SHOE, headers=EXT_HEADERS)
+        mine = seen("first")
+        self.assertIsNone(seen("second"))
+        self.assertEqual(self.client.post(f"/api/cart/captures/{mine['candidate_id']}/dismiss").status_code, 404)
+        self.assertEqual(seen("first")["candidate_id"], mine["candidate_id"])
+        with patch("atlas.main.session_user", return_value="second"):
+            self.client.post("/api/cart/capture", json=SHOE, headers=EXT_HEADERS)
+        self.assertNotEqual(seen("second")["candidate_id"], mine["candidate_id"])
+        self.assertEqual(seen("first")["candidate_id"], mine["candidate_id"])
+
+    def test_a_price_typed_in_the_extension_cannot_be_paid(self):
+        capture = self.client.post("/api/cart/capture", json={**SHOE, "page_price_paise": 100, "price_origin": "user"}, headers=EXT_HEADERS).json()
+        service = user_service(self)
+        limit = service.create_mandate(MandateCreate(bank_account_id="test-account", max_total_paise=100_000, max_per_transaction_paise=100_000,
+                                                     duration_days=30, approved_sellers=["www.nike.in"]))
+        with self.assertRaisesRegex(ValueError, "no price of its own"):
+            service.create_proposal(PurchaseRequest(mandate_id=limit.mandate_id, request="Running shoes", candidate_id=capture["capture_id"],
+                                                    confirmed_price_paise=100, price_checked_by_user=True, selected_options="UK 8",
+                                                    intent=PurchaseIntent(category="shoes", max_price_paise=100_000)))
 
     def test_price_text_fallback_uses_explicit_inr_only(self):
         body = {**SHOE, "page_price_paise": None, "price_text": "MRP : ₹ 11,795.00", "price_origin": "page-text"}

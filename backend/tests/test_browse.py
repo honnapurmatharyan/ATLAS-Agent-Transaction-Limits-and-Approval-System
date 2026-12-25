@@ -215,8 +215,9 @@ class BrowseTests(unittest.TestCase):
 
     def test_add_to_cart_uses_the_saved_price_and_still_needs_approval(self):
         candidate = self.choose()
-        # A price sent by the page is ignored: only the saved one counts.
-        response = self.propose(candidate, simulation_checkout=True, confirmed_price_paise=100)
+        # A price sent by the page cannot change the saved one.
+        self.assertEqual(self.propose(candidate, simulation_checkout=True, confirmed_price_paise=100).status_code, 409)
+        response = self.propose(candidate, simulation_checkout=True)
         self.assertEqual(response.status_code, 200, response.text)
         proposal = response.json()
         self.assertEqual((proposal["policy_status"], proposal["product"]["price_paise"], proposal["product"]["simulation_only"]),
@@ -240,12 +241,15 @@ class BrowseTests(unittest.TestCase):
                 conn.commit()
             self.assertEqual(self.propose(candidate, simulation_checkout=True).status_code, 409)
 
-    def test_a_confirmed_price_reaches_review(self):
-        response = self.propose(self.choose(), confirmed_price_paise=130_000, price_checked_by_user=True,
-                                selected_options="Black")
+    def test_a_confirmed_price_must_be_the_one_atlas_holds(self):
+        def confirm(rupees):
+            return self.propose(self.choose(), confirmed_price_paise=rupees * 100, price_checked_by_user=True, selected_options="Black")
+        for rupees in (1, 1_294, 1_296):
+            self.assertEqual(confirm(rupees).status_code, 409)
+        response = confirm(1_295)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["policy_status"], "pending_review")
-        self.assertEqual(response.json()["product"]["price_paise"], 130_000)
+        self.assertEqual(response.json()["product"]["price_paise"], 129_500)
 
     def test_one_click_from_search_never_uses_an_adverts_price(self):
         advert = "Other Mouse 55% 1,999 ₹999 AD "

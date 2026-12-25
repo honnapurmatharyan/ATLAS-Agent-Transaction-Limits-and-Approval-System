@@ -27,4 +27,8 @@
 .ap-right .icon-button{position:absolute}
 .ap-actions{gap:14px}
 
+.chat-open.small{padding:16px}.chat-open.small span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media(max-width:760px){.chat-open{padding:16px}}
+/* The two amounts of a new limit, in the payment window */
+.ap-faders{display:grid;gap:18px;margin:18px 0 10px}
+.checkout p+a.button{margin-top:16px}

@@ -36,12 +36,14 @@ After updating the extension files, click **Reload** on `chrome://extensions`.
 ## What happens on a click
 
 1. On a store page where capture is on, you click Add to cart. The extension stops the store's action.
-2. A small ATLAS panel shows the product, the price read from the page (structured product data first, then page meta tags) and the options it detected. You can correct them.
+2. A small ATLAS panel shows the product, the price read from the page (structured product data first, then page meta tags) and the options it detected. You can correct the name and options; the price is read only.
 3. **Add to ATLAS cart** sends them to your local ATLAS and opens it. ATLAS re-checks the seller with the same trust rules as search.
-4. In ATLAS you confirm the price and options, then the normal spending limit, policy check, your approval and fake-money payment follow.
+4. In ATLAS you confirm that the store shows this price, and the options, then the normal spending limit, policy check, your approval and fake-money payment follow.
 
 ## Limits
 
+- If no price can be read from the page, the item is added but ATLAS cannot pay for it.
+- A captured item belongs to the profile logged in to ATLAS in the same browser.
 - Store pages change. Button and option detection is heuristic; if a store's button isn't caught, use ATLAS search and the manual path. Captured details are always shown to you to correct.
 - The page price is what the page displayed, not a verified checkout price.
 - Built-in stores are listed in `manifest.json` → `content_scripts.matches`. Keep it in sync with `TRUSTED_SELLERS` in `backend/atlas/seller_trust.py`.

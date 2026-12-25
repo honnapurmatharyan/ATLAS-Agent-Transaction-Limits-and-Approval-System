@@ -204,13 +204,35 @@ class AccountTests(unittest.TestCase):
         self.later(minutes=15)
         self.code(client)
 
+    def test_many_different_numbers_cannot_flood_the_owner(self):
+        for n in range(profile_store.CODES_FOR_ALL_NUMBERS):
+            self.code(TestClient(app), {"full_name": "Some One", "phone": f"90000001{n:02d}"})
+        refused = TestClient(app).post("/api/auth/code", json={"full_name": "Some One", "phone": "9000000199"})
+        self.assertEqual((refused.status_code, len(self.sent)), (429, profile_store.CODES_FOR_ALL_NUMBERS))
+        self.later(minutes=15)
+        self.code(TestClient(app), ASHA)
+
+    def test_only_this_computers_names_are_answered_and_the_api_is_not_described(self):
+        client = TestClient(app)
+        self.assertEqual(client.get("/api/health", headers={"Host": "evil.example"}).status_code, 400)
+        for host in ("localhost:8000", "127.0.0.1:8000"):
+            self.assertEqual(client.get("/api/health", headers={"Host": host}).status_code, 200)
+        for path in ("/docs", "/redoc", "/openapi.json"):
+            self.assertEqual(client.get(path).status_code, 404)
+
     def test_every_code_goes_to_the_owner_and_nobody_else_can_become_the_owner(self):
         self.code(TestClient(app))
         self.code(TestClient(app), RAVI)
         self.assertIn("ending 0002", self.sent[-1][1])
+        self.later(seconds=31)
+        first = self.login(ASHA)
         client = self.login({"full_name": "Third Person", "phone": "9000000003"})
         self.receive(77, text="/start")
-        self.assertEqual(client.get("/api/telegram").json(), {"bot": "atlas_test_bot", "linked": True, "people": []})
+        self.assertEqual(client.get("/api/telegram").json(), {"bot": "atlas_test_bot", "linked": True, "mine": False, "people": []})
+        self.assertEqual(client.delete("/api/telegram").status_code, 403)
+        self.assertTrue(first.get("/api/telegram").json()["mine"])
+        profile_store.remember_linker(client.get("/api/me").json() and profile_store.session_user(client.cookies["atlas_session"]))
+        self.assertEqual((client.get("/api/telegram").json()["mine"], first.delete("/api/telegram").status_code), (True, 403))
         self.assertEqual(client.post("/api/telegram/connect", json={"person_id": telegram._person_id(telegram.bot_token(), 77)}).status_code, 409)
         self.assertEqual({chat for chat, _ in self.sent}, {OWNER})
 
@@ -336,8 +358,8 @@ class AccountTests(unittest.TestCase):
             self.assertTrue(found["simulated"])
             return found["status"], sum(step["done"] for step in found["steps"]), len(self.sent)
         self.assertEqual(at(seconds=5), ("ordered", 1, 0))
-        self.assertEqual(at(seconds=40), ("packed", 2, 0))
-        self.assertEqual(at(seconds=100), ("shipped", 3, 1))
+        self.assertEqual(at(seconds=70), ("packed", 2, 0))
+        self.assertEqual(at(seconds=130), ("shipped", 3, 1))
         self.assertIn("nothing is being shipped", self.sent[-1][1])
         self.assertEqual(at(days=2), ("delivered", 5, 2))  # after a pause, only the latest step
 

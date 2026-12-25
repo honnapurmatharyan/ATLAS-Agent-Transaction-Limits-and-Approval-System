@@ -1,5 +1,5 @@
 // Movement shared by the pages: things that lean towards the mouse, and amounts that count to their new value.
-import { type PointerEvent, useEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from 'react'
 
 const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -32,6 +32,15 @@ export function useCount(value: number): number {
     return () => cancelAnimationFrame(frame)
   }, [value])
   return shown
+}
+
+/** Keeps Tab inside an open window. Call it for each key pressed there. */
+export function keepInside(event: KeyboardEvent<HTMLElement>) {
+  if (event.key !== 'Tab') return
+  const box = event.currentTarget, stops = [...box.querySelectorAll<HTMLElement>('a[href],button,input,select,textarea,summary,[tabindex="0"]')].filter(el => !el.matches(':disabled') && el.getClientRects().length > 0)
+  const first = stops[0], last = stops[stops.length - 1], at = document.activeElement
+  if (!first) { event.preventDefault(); return }
+  if (event.shiftKey ? at === first || at === box : at === last || !box.contains(at)) { event.preventDefault(); (event.shiftKey ? last : first).focus() }
 }
 
 export const inr = (paise: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 }).format(paise / 100)

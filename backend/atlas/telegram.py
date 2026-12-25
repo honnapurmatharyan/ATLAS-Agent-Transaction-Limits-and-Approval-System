@@ -138,10 +138,10 @@ def people() -> list[dict]:
     return [{"person_id": key, "name": who["name"], "username": who["username"]} for key, who in list(_writers().items())[:5]]
 
 
-def connect(person_id: str) -> bool:
+def connect(person_id: str, user_id: str | None = None) -> bool:
     """Make this person's chat the one that gets everything. The signed-in user has said it is theirs."""
     who = _writers().get(person_id)
-    if who is None or not set_owner_chat(who["chat"]):
+    if who is None or not set_owner_chat(who["chat"], user_id):
         return False
     send("ATLAS demo\nThis chat now gets every login code, payment message, bill and order update from ATLAS.")
     return True

@@ -37,9 +37,9 @@ class CartTests(unittest.TestCase):
     def add(self, item_id, **extra):
         return self.client.post("/api/cart/items", json={"category": "mouse", "item_id": item_id, **extra})
 
-    def limit(self, total=5_000, each=1_000, sellers=(HOST,)):
+    def limit(self, total=5_000, each=None, sellers=(HOST,)):
         response = self.client.post("/api/mandates", json={"bank_account_id": ACCOUNT, "max_total_paise": total * 100,
-                                    "max_per_transaction_paise": each * 100, "duration_days": 30, "approved_sellers": list(sellers)})
+                                    "max_per_transaction_paise": (each or total) * 100, "duration_days": 30, "approved_sellers": list(sellers)})
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()["mandate_id"]
 
@@ -64,12 +64,22 @@ class CartTests(unittest.TestCase):
         self.assertEqual(self.client.put(f"/api/cart/items/{first}", json={"quantity": 0}).json()["count"], 1)
         self.assertEqual(self.client.put(f"/api/cart/items/{first}", json={"quantity": 1}).status_code, 404)
 
-    def test_the_saved_price_wins_and_an_unknown_price_must_be_typed(self):
+    def test_only_a_saved_price_counts_and_a_product_without_one_cannot_be_added(self):
         self.assertEqual(self.add("a1", price_paise=100).json()["total_paise"], 70_000)
         self.assertEqual(self.add("a3").status_code, 409)
-        item = self.add("a3", price_paise=60_000).json()["items"][1]
-        self.assertEqual((item["price_paise"], item["price_typed"]), (60_000, True))
-        self.assertEqual(self.review(self.order(self.limit()).json()).json()["status"], "approved")
+        self.assertEqual(self.add("a3", price_paise=60_000).status_code, 409)
+        with database.database() as conn:  # left in a cart from when a price could be typed
+            conn.execute("""INSERT INTO cart_items(cart_item_id,user_id,category,item_id,name,seller,typed_price_paise,quantity,added_at)
+                         VALUES ('old','test-user','mouse','a3','Dell WM126','Flipkart',100,1,'2026-01-01')""")
+        old = self.client.get("/api/cart").json()["items"][0]
+        self.assertEqual((old["price_paise"], old["available"]), (None, True))
+        self.assertIn("no price ATLAS can use", self.order(self.limit()).json()["detail"])
+
+    def test_the_limit_for_one_payment_counts_every_piece(self):
+        for _ in range(3):
+            self.add("a1")
+        order = self.order(self.limit(each=1_000)).json()  # each piece costs 700
+        self.assertEqual((order["policy_status"], order["reason_codes"]), ("blocked", ["OVER_PER_TRANSACTION_LIMIT"]))
 
     def test_a_whole_order_is_paid_once_and_leaves_the_cart_empty(self):
         self.add("a1"), self.add("a1"), self.add("a2")

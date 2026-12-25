@@ -4,7 +4,7 @@ from uuid import uuid4
 from .catalog import search_catalog
 from .agent import looks_like_listing_page
 from .bank_store import LIMIT_CAP_PAISE, get_account
-from .browse import saved_by_url
+from .browse import display_title, saved_by_url
 from .categories import canonical_category, infer_category
 from . import tracking
 from .database import append_audit_event, database, json_dump, json_load
@@ -30,6 +30,8 @@ from .schemas import (
 )
 
 
+CAP_WINDOW = timedelta(days=30)
+NO_PRICE = "ATLAS has no price of its own for this product, so it cannot pay for it. You can buy it at the store."
 NO_ADDRESS = "Add a delivery address before you pay."
 NO_OPTIONS = "Options not selected; simulation uses listing only"
 
@@ -45,6 +47,25 @@ def now_utc() -> datetime:
 def infer_category_from_listing(title: str, snippet: str) -> str:
     """Title-first category inference shared with search ranking (see categories.py)."""
     return infer_category(title, snippet)
+
+
+def held_price(candidate, inspection: ProductInspection | None = None) -> int | None:
+    """The price ATLAS itself read for this product, or None. A price somebody typed never counts."""
+    if inspection and inspection.status == "inspected":
+        return inspection.price_paise
+    if candidate["capture_source"] == "browse":
+        return candidate["page_price_paise"]
+    if candidate["capture_source"] == "extension":
+        return None if candidate["page_price_origin"] == "user" else candidate["page_price_paise"]
+    return listing_price_paise(candidate["url"], candidate["snippet"], candidate["title"])
+
+
+def recent_spending(conn, bank_account_id: str | None, now: datetime) -> tuple[int, datetime | None]:
+    """What this account paid in the last 30 days, under any limit, and when the oldest of it stops counting."""
+    row = conn.execute("""SELECT COALESCE(SUM(y.amount_paise),0) AS spent,MIN(y.created_at) AS first FROM payments y
+        JOIN mandates m ON m.mandate_id=y.mandate_id WHERE m.bank_account_id=? AND y.created_at>?""",
+                       (bank_account_id, (now - CAP_WINDOW).isoformat())).fetchone()
+    return row["spent"], datetime.fromisoformat(row["first"]) + CAP_WINDOW if row["first"] else None
 
 
 def mandate_from_row(row) -> Mandate:
@@ -118,9 +139,18 @@ class AtlasService:
         with database() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._expire_due_mandates(conn)
-            if conn.execute("SELECT 1 FROM mandates WHERE bank_account_id=? AND status='active'", (payload.bank_account_id,)).fetchone():
-                conn.rollback()
+            # Anything raised below drops this transaction, so a limit that cannot be replaced stays as it was.
+            old = conn.execute("SELECT * FROM mandates WHERE bank_account_id=? AND user_id=? AND status='active'",
+                               (payload.bank_account_id, self.user_id)).fetchone()
+            if old and old["mandate_id"] != payload.replaces_mandate_id:
                 raise ValueError("This bank account already has a spending limit. Remove it first.")
+            spent, frees_at = recent_spending(conn, payload.bank_account_id, created)
+            if payload.max_total_paise > cap - spent:
+                left = max(0, cap - spent)
+                raise ValueError(f"This {kind} account has spent {rupees(spent)} of its {rupees(cap)} for 30 days. "
+                                 + (f"Its limit can be at most {rupees(left)} now." if left else f"It can spend again from {frees_at.astimezone():%d %B}."))
+            if old:
+                self._end_mandate(conn, old)
             conn.execute(
                 """INSERT INTO mandates
                 (mandate_id,max_total_paise,max_per_transaction_paise,amount_spent_paise,reserve_remaining_paise,released_paise,approved_sellers_json,status,created_at,expires_at,user_id,bank_account_id)
@@ -170,27 +200,39 @@ class AtlasService:
                 conn.rollback()
                 raise KeyError("Mandate not found")
             if row["status"] == MandateStatus.ACTIVE:
-                revoked_at = now_utc().isoformat()
-                reserve = row["reserve_remaining_paise"]
-                self.payment_rail.release_reserve(conn, mandate_id, reserve, revoked_at, "REVOKED")
-                conn.execute("UPDATE mandates SET status='revoked',revoked_at=?,reserve_remaining_paise=0,released_paise=released_paise+? WHERE mandate_id=?", (revoked_at, reserve, mandate_id))
-                self._event(conn, "mandate_revoked", mandate_id, None, "revoked", {"released_paise": reserve})
-                record(conn, self.user_id, f"Mandate of {rupees(row['max_total_paise'])} on {self._account_name(row['bank_account_id'])} ended. {rupees(reserve)} unspent.")
+                self._end_mandate(conn, row)
             conn.commit()
         return self.get_mandate(mandate_id)
 
+    def _end_mandate(self, conn, row) -> None:
+        revoked_at, reserve, mandate_id = now_utc().isoformat(), row["reserve_remaining_paise"], row["mandate_id"]
+        self.payment_rail.release_reserve(conn, mandate_id, reserve, revoked_at, "REVOKED")
+        conn.execute("UPDATE mandates SET status='revoked',revoked_at=?,reserve_remaining_paise=0,released_paise=released_paise+? WHERE mandate_id=?", (revoked_at, reserve, mandate_id))
+        self._event(conn, "mandate_revoked", mandate_id, None, "revoked", {"released_paise": reserve})
+        record(conn, self.user_id, f"Mandate of {rupees(row['max_total_paise'])} on {self._account_name(row['bank_account_id'])} ended. {rupees(reserve)} unspent.")
+
     def close_bank_account(self, bank_account_id: str) -> None:
-        """Remove the account's spending limit, so nothing can be paid from it any more."""
+        """Remove the account's spending limit, so nothing can be paid from it any more. An account that paid in
+        the last 30 days stays, or adding it again would start its 30 days afresh."""
+        with database() as conn:
+            spent, frees_at = recent_spending(conn, bank_account_id, now_utc())
+        if spent:
+            raise ValueError(f"This account paid {rupees(spent)} in the last 30 days, so it can be removed from {frees_at.astimezone():%d %B}.")
         for mandate in self.list_mandates():
             if mandate.bank_account_id == bank_account_id and mandate.status == MandateStatus.ACTIVE:
                 self.revoke_mandate(mandate.mandate_id)
 
-    def _account_reasons(self, mandate) -> list[str]:
-        """The bank account must still exist and the limit must fit its type, checked again at every decision."""
+    def _account_reasons(self, conn, mandate, cost: int) -> list[str]:
+        """The bank account must still exist, the limit must fit its type, and the account's last 30 days
+        with this cost must stay within its cap. Checked again at every decision."""
         account = get_account(self.user_id, mandate["bank_account_id"])
         if account is None:
             return ["BANK_ACCOUNT_REMOVED"]
-        return ["LIMIT_ABOVE_ACCOUNT_CAP"] if mandate["max_total_paise"] > LIMIT_CAP_PAISE[account["account_type"]] else []
+        cap = LIMIT_CAP_PAISE[account["account_type"]]
+        reasons = ["LIMIT_ABOVE_ACCOUNT_CAP"] if mandate["max_total_paise"] > cap else []
+        if recent_spending(conn, mandate["bank_account_id"], now_utc())[0] + cost > cap:
+            reasons.append("OVER_ACCOUNT_30_DAY_CAP")
+        return reasons
 
     def _account_name(self, bank_account_id: str | None) -> str:
         """For messages: the account's last digits, never the bank's name."""
@@ -231,13 +273,11 @@ class AtlasService:
             if seller_host_for_url(candidate["url"]) != candidate["source_domain"]:
                 raise ValueError("This seller is blocked as unsafe or a look-alike, or its address changed. Search again.")
             candidate_trust = seller_tier(candidate["source_domain"])
-            # A browsed product was already checked to be one product's page, and its price is the saved one.
-            browsed = candidate["capture_source"] == "browse"
             if payload.simulation_checkout and candidate_trust != "trusted":
                 raise ValueError("One-click simulation is only available for trusted sellers. Use manual review for this seller.")
-            if payload.simulation_checkout and not browsed and looks_like_listing_page(candidate["title"], candidate["url"]):
+            if candidate["capture_source"] is None and looks_like_listing_page(candidate["title"], candidate["url"]):
                 raise ValueError("This page lists many products or reviews them, so it has no single price. "
-                                 "Open it, choose one product, and use manual review.")
+                                 "Choose one product's own page instead.")
             if payload.simulation_checkout and infer_category_from_listing(candidate["title"], "") != canonical_category(payload.intent.category):
                 raise ValueError("The listing title does not clearly identify the requested product category. Use manual review.")
             inspection = ProductInspection.model_validate(json_load(candidate["inspection_json"])) if candidate["inspection_json"] else None
@@ -249,16 +289,11 @@ class AtlasService:
                         or inspection.source_domain != candidate["source_domain"]
                         or not inspection.price_paise):
                     raise ValueError("Retailer inspection is stale or incomplete. Inspect the listing again.")
-                product_price = inspection.price_paise
-            else:
-                if payload.simulation_checkout:
-                    product_price = candidate["page_price_paise"] if browsed else listing_price_paise(candidate["url"], candidate["snippet"])
-                    if product_price is None:
-                        raise ValueError("ATLAS does not know this product's price. Enter the price shown at the store.")
-                else:
-                    if payload.confirmed_price_paise is None:
-                        raise ValueError("This retailer requires you to enter and confirm its listed price manually.")
-                    product_price = payload.confirmed_price_paise
+            product_price = held_price(candidate, inspection)
+            if product_price is None:
+                raise ValueError(NO_PRICE)
+            if payload.confirmed_price_paise not in (None, product_price):
+                raise ValueError(f"ATLAS holds a price of {rupees(product_price)} for this product and cannot pay a different one.")
             product_name = inspection.product_name if inspection and inspection.status == "inspected" else candidate["title"]
             product_description = (inspection.description or inspection.message) if inspection and inspection.status == "inspected" else candidate["snippet"]
             product = Product(
@@ -297,7 +332,7 @@ class AtlasService:
         status, reasons = check_proposal(
             product, intent, mandate["max_per_transaction_paise"], mandate["max_total_paise"] - mandate["amount_spent_paise"],
             mandate["reserve_remaining_paise"], json_load(mandate["approved_sellers_json"]))
-        return self._account_reasons(mandate) + (reasons if status == DecisionStatus.BLOCKED else [])
+        return reasons if status == DecisionStatus.BLOCKED else []
 
     def _save_proposal(self, conn, payload: PurchaseRequest, product: Product, reasons: list[str], created: datetime,
                        order_id: str | None = None, quantity: int = 1) -> str:
@@ -325,14 +360,15 @@ class AtlasService:
             conn.execute("BEGIN IMMEDIATE")
             mandate = self._active_mandate(conn, payload.mandate_id)
             product = self._product_for(conn, payload, created)
-            proposal_id = self._save_proposal(conn, payload, product, self._policy_reasons(mandate, product, payload.intent), created)
+            reasons = self._account_reasons(conn, mandate, product.price_paise) + self._policy_reasons(mandate, product, payload.intent)
+            proposal_id = self._save_proposal(conn, payload, product, reasons, created)
             conn.commit()
             row = conn.execute("SELECT * FROM proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
         return proposal_from_row(row)
 
     def create_order(self, mandate_id: str, lines: list[tuple[str, PurchaseRequest, int]]) -> ReviewOrder:
         """Propose the whole cart as one payment. One item that is not allowed, or a total above what is
-        left, blocks all of it. The limit per item applies to the price of one piece."""
+        left or above the limit for one payment, blocks all of it."""
         created, order_id = now_utc(), str(uuid4())
         with database() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -342,7 +378,7 @@ class AtlasService:
                 product = self._product_for(conn, payload, created)
                 checked.append((payload, product, quantity, self._policy_reasons(mandate, product, payload.intent)))
             total = sum(product.price_paise * quantity for _, product, quantity, _ in checked)
-            reasons = self._total_reasons(mandate, total)
+            reasons = self._account_reasons(conn, mandate, total) + self._total_reasons(mandate, total)
             blocked = bool(reasons) or any(own for *_, own in checked)
             conn.execute("INSERT INTO orders(order_id,mandate_id,total_paise,status,cart_item_ids_json,created_at) VALUES (?,?,?,?,?,?)",
                          (order_id, mandate_id, total, (DecisionStatus.BLOCKED if blocked else DecisionStatus.PENDING_REVIEW).value,
@@ -360,6 +396,8 @@ class AtlasService:
     @staticmethod
     def _total_reasons(mandate, total: int) -> list[str]:
         reasons = []
+        if total > mandate["max_per_transaction_paise"]:
+            reasons.append("OVER_PER_TRANSACTION_LIMIT")
         if total > mandate["max_total_paise"] - mandate["amount_spent_paise"]:
             reasons.append("OVER_REMAINING_MANDATE")
         if total > mandate["reserve_remaining_paise"]:
@@ -371,10 +409,10 @@ class AtlasService:
         product = Product.model_validate(json_load(row["product_json"]))
         expiry = datetime.fromisoformat(row["expires_at"])
         sellers = json_load(row["approved_sellers_json"])
-        reasons: list[str] = self._account_reasons(row)
+        reasons: list[str] = self._account_reasons(conn, row, product.price_paise * row["quantity"])
         if product.source_candidate_id:
             candidate = conn.execute(
-                "SELECT url,source_domain,expires_at,inspection_json,inspected_at FROM search_candidates WHERE candidate_id=?",
+                "SELECT * FROM search_candidates WHERE candidate_id=?",
                 (product.source_candidate_id,),
             ).fetchone()
             if (candidate is None or candidate["expires_at"] <= now.isoformat()
@@ -382,6 +420,8 @@ class AtlasService:
                     or candidate["source_domain"] != product.source_domain
                     or seller_host_for_url(candidate["url"]) != candidate["source_domain"]):
                 reasons.append("LIVE_SEARCH_RESULT_EXPIRED_OR_CHANGED")
+            elif product.inspection_status != "inspected" and held_price(candidate) != product.price_paise:
+                reasons.append("PRICE_CHANGED")
             if not (product.selected_options and product.selected_options.strip()):
                 reasons.append("USER_SELECTED_OPTIONS_MISSING")
             if product.inspection_status == "inspected":
@@ -434,7 +474,7 @@ class AtlasService:
         number = bill_no(purchase_id, paid_at)
         tracking.start(conn, self.user_id, purchase_id, number, paid_at, address)
         record_bill(conn, self.user_id, number=number, paid_at=paid_at, account=account, address=address,
-                    items=[(product.name, _seller_name(product), None if product.selected_options == NO_OPTIONS else product.selected_options, quantity, product.price_paise) for product, quantity in items])
+                    items=[(display_title(product.name), _seller_name(product), None if product.selected_options == NO_OPTIONS else product.selected_options, quantity, product.price_paise) for product, quantity in items])
 
     def review(self, proposal_id: str, action: str, address_id: str | None = None) -> PurchaseResult:
         with database() as conn:
@@ -493,7 +533,7 @@ class AtlasService:
             now = now_utc()
             checked = [(row, *self._approval_reasons(conn, row, now)) for row in rows]
             total = sum(product.price_paise * row["quantity"] for row, product, _ in checked)
-            reasons = self._total_reasons(rows[0], total)
+            reasons = self._account_reasons(conn, rows[0], total) + self._total_reasons(rows[0], total)
             for row, _, own in checked:
                 reasons += [reason for reason in own if reason not in reasons]
             if total != order["total_paise"]:
@@ -553,13 +593,21 @@ class AtlasService:
             item = saved.get(product.source_url or "", {})
             purchases[key]["total_paise"] += row["amount_paise"]
             purchases[key]["items"].append({
-                "name": product.name, "seller": _seller_name(product), "quantity": row["quantity"],
+                "name": display_title(product.name), "seller": _seller_name(product), "quantity": row["quantity"],
                 "price_paise": product.price_paise, "category": item.get("category", product.category),
                 "item_id": item.get("item_id"), "image_url": item.get("image_url")})
         return list(purchases.values())
 
     def wallet_snapshot(self) -> list[dict]:
-        return self.payment_rail.wallet_snapshot(self.user_id)
+        """The demo money in each of the user's bank accounts, and how much of its 30-day cap is used."""
+        output = []
+        with database() as conn:
+            for wallet in self.payment_rail.wallet_snapshot(self.user_id):
+                account = get_account(self.user_id, wallet["bank_account_id"])
+                if account:
+                    spent, _ = recent_spending(conn, account["account_id"], now_utc())
+                    output.append({**wallet, "spent_30_days_paise": spent, "limit_left_paise": max(0, account["limit_cap_paise"] - spent)})
+        return output
 
     def wallet_ledger(self) -> list[dict]:
         return self.payment_rail.ledger_entries(self.user_id)

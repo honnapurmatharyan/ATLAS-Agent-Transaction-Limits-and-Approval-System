@@ -1,7 +1,7 @@
 // Delivery addresses: choosing or typing one before a payment, and keeping them on the profile page.
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import { send } from './Account'
-import { leaning } from './depth'
+import { keepInside, leaning } from './depth'
 import Select from './Select'
 
 type Fields = { full_name: string; phone: string; line1: string; line2: string; landmark: string; city: string; state: string; pincode: string; label: string }
@@ -50,7 +50,7 @@ function Form({ start, first, onSaved, onCancel, onTyped }: { start: Fields & { 
     <div className="whole">{text('line2', 'Street and area (optional)', { required: false, autoComplete: 'address-line2' })}</div>
     {text('landmark', 'Landmark (optional)', { required: false, maxLength: 60 })}{digits('pincode', 'PIN code', 6, 'postal-code')}
     {text('city', 'City', { autoComplete: 'address-level2', maxLength: 60 })}
-    <Select label="State" value={fields.state} options={[...(fields.state ? [] : [['', 'Choose']] as [string, string][]), ...STATES.map((s): [string, string] => [s, s])]} onChange={state => set('state', state)} />
+    <Select label="State" value={fields.state} options={STATES.map((s): [string, string] => [s, s])} onChange={state => set('state', state)} />
     <fieldset className="whole"><legend>Save as</legend><div className="choices">{['Home', 'Work', 'Other'].map(l => <label key={l}><input type="radio" name="label" checked={fields.label === l} onChange={() => set('label', l)} />{l}</label>)}</div></fieldset>
     {error && <p className="warning whole" role="alert">{error}</p>}
     <div className="ap-actions whole">{onCancel && <button className="button quiet" type="button" onClick={onCancel}>Back</button>}<button className="button" type="submit" disabled={busy}>{busy ? 'Saving…' : first ? 'Deliver here' : 'Save address'}</button></div>
@@ -97,7 +97,7 @@ export default function AddressStep({ addresses, person, edit, buying, onChanged
   }
   const start = (what: Address | 'new') => { setTyped(what === 'new' ? blank : what); setEditing(what) }
   return <div className="ap-backdrop" role="presentation" onPointerDown={e => { if (e.target === e.currentTarget && !editing) onClose() }}>
-    <div ref={box} tabIndex={-1} className="ap-window address-window" role="dialog" aria-modal="true" aria-labelledby="address-title" onKeyDown={e => { if (e.key === 'Escape') onClose() }}>
+    <div ref={box} tabIndex={-1} className="ap-window address-window" role="dialog" aria-modal="true" aria-labelledby="address-title" onKeyDown={e => { keepInside(e); if (e.key === 'Escape') onClose() }}>
       <aside className="ap-left"><Parcel><Lines of={editing ? typed : picked ?? blank} /></Parcel></aside>
       <section className="ap-right">
         <button className="icon-button" type="button" aria-label="Close" onClick={onClose}>×</button>

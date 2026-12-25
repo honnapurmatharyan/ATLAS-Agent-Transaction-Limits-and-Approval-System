@@ -36,6 +36,7 @@ async function sendCapture(payload) {
   try {
     const response = await fetchWithTimeout(`${ATLAS}/api/cart/capture`, {
       method: 'POST',
+      credentials: 'include', // the item goes to the ATLAS profile logged in here
       headers: { 'Content-Type': 'application/json', 'X-ATLAS-Extension': '1' },
       body: JSON.stringify(payload),
     }, 5000)

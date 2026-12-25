@@ -43,13 +43,14 @@ def is_extension_request(origin: str | None, marker: str | None) -> bool:
 
 
 def record_capture(url: str, title: str, page_price_paise: int | None, price_text: str,
-                   selected_options: str, price_origin: str) -> dict:
+                   selected_options: str, price_origin: str, user_id: str | None = None) -> dict:
     assessment = assess_url(url)
     if assessment.tier == "blocked":
         raise ValueError(f"ATLAS refused this page: {assessment.reason}.")
     host = assessment.host
     if page_price_paise is None and price_text:
         page_price_paise = extract_indicative_inr_paise(price_text)
+        price_origin = "page-text" if price_origin == "none" else price_origin
     created = datetime.now(UTC)
     candidate_id = str(uuid4())
     snippet = "Captured from the store's product page by the ATLAS extension."
@@ -57,10 +58,10 @@ def record_capture(url: str, title: str, page_price_paise: int | None, price_tex
         conn.execute("BEGIN IMMEDIATE")
         conn.execute(
             """INSERT INTO search_candidates(candidate_id,title,url,source_domain,snippet,created_at,expires_at,
-            capture_source,page_price_paise,page_price_origin,page_options)
-            VALUES (?,?,?,?,?,?,?,'extension',?,?,?)""",
+            capture_source,page_price_paise,page_price_origin,page_options,user_id)
+            VALUES (?,?,?,?,?,?,?,'extension',?,?,?,?)""",
             (candidate_id, title, url, host, snippet, created.isoformat(), (created + CAPTURE_TTL).isoformat(),
-             page_price_paise, price_origin, selected_options or None),
+             page_price_paise, price_origin, selected_options or None, user_id),
         )
         append_audit_event(conn, "cart_item_captured", None, None, "captured",
                            {"candidate_id": candidate_id, "source_domain": host, "price_origin": price_origin,
@@ -71,13 +72,16 @@ def record_capture(url: str, title: str, page_price_paise: int | None, price_tex
             "page_price_paise": page_price_paise, "expires_at": (created + CAPTURE_TTL).isoformat()}
 
 
-def latest_capture(category: str) -> dict | None:
+def latest_capture(category: str, user_id: str) -> dict | None:
+    """The user's newest captured item. One that came without a login belongs to the first profile that sees it."""
     now = datetime.now(UTC).isoformat()
     with database() as conn:
+        if conn.execute("SELECT 1 FROM search_candidates WHERE capture_source='extension' AND user_id IS NULL").fetchone():
+            conn.execute("UPDATE search_candidates SET user_id=? WHERE capture_source='extension' AND user_id IS NULL", (user_id,))
         row = conn.execute(
             """SELECT * FROM search_candidates WHERE capture_source='extension' AND dismissed_at IS NULL
-            AND expires_at>? ORDER BY created_at DESC LIMIT 1""",
-            (now,),
+            AND expires_at>? AND user_id=? ORDER BY created_at DESC LIMIT 1""",
+            (now, user_id),
         ).fetchone()
     if row is None:
         return None
@@ -86,7 +90,7 @@ def latest_capture(category: str) -> dict | None:
     return {
         **ranked,
         "snippet": row["snippet"],
-        "indicative_price_paise": row["page_price_paise"],
+        "indicative_price_paise": None if row["page_price_origin"] == "user" else row["page_price_paise"],
         "allowlisted_site": TRUSTED_HOSTS.get(row["source_domain"]) or row["source_domain"],
         "seller_trust": seller_tier(row["source_domain"]),
         "capture_source": "extension",
@@ -98,10 +102,10 @@ def latest_capture(category: str) -> dict | None:
     }
 
 
-def dismiss_capture(capture_id: str) -> bool:
+def dismiss_capture(capture_id: str, user_id: str) -> bool:
     with database() as conn:
         updated = conn.execute(
-            "UPDATE search_candidates SET dismissed_at=? WHERE candidate_id=? AND capture_source='extension' AND dismissed_at IS NULL",
-            (datetime.now(UTC).isoformat(), capture_id),
+            "UPDATE search_candidates SET dismissed_at=? WHERE candidate_id=? AND capture_source='extension' AND dismissed_at IS NULL AND user_id=?",
+            (datetime.now(UTC).isoformat(), capture_id, user_id),
         )
     return updated.rowcount == 1

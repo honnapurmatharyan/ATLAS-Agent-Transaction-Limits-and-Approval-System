@@ -54,7 +54,7 @@ export default function Track({ id }: { id: string }) {
         <b>{s.title}</b><small>{clock(s.at)}</small>
       </li>)}</ol>
     </div>
-    <p className="track-note">{delivered ? 'This delivery was simulated. Nothing was shipped.' : `Arrives in about ${minutes} minute${minutes === 1 ? '' : 's'}. This delivery is simulated and sped up. Nothing is shipped.`}</p>
+    <p className="track-note slab">{delivered ? 'This delivery was simulated. Nothing was shipped.' : `Arrives in about ${minutes} minute${minutes === 1 ? '' : 's'}. This delivery is simulated and sped up. Nothing is shipped.`}</p>
     <div className="track-more">
       {purchase.address && <div className="tag"><small>Deliver to</small><address><Lines of={purchase.address} /></address></div>}
       <div className="slab track-items">

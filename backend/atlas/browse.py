@@ -27,7 +27,7 @@ from uuid import uuid4
 from .categories import CATEGORY_TERMS, OTHER, canonical_category, infer_category, tokens
 from .database import append_audit_event, database, json_dump, json_load
 from .india_price import own_price_paise
-from .intent_reader import read_sentence, strip_budget
+from .intent_reader import FILLER, read_brand, read_sentence, strip_budget
 from .ranking import category_matches, feature_match, rank_candidates
 from .seller_trust import assess_url
 from .web_search import search_products
@@ -115,7 +115,15 @@ def _key(category: str) -> str:
 
 
 def display_title(title: str) -> str:
-    name = _TITLE_TAIL.sub("", _TITLE_HEAD.sub("", " ".join(title.replace("\u200e", "").split()))).strip(" -|:,.")
+    """The product's name without shop wording. For showing only: every check uses the full title."""
+    title = re.sub(r"(?<=[a-z)])at (?=(?:Reliance Digital|Tata CLiQ|Croma)\b)", " at ", title)  # "Blackat Reliance Digital"
+    title = re.sub(r"\s*[\u200e\u00bf\ufffd]+\s*", " ", title)
+    name = _TITLE_TAIL.sub("", _TITLE_HEAD.sub("", " ".join(title.split())))
+    before = None
+    while name != before:  # "... Laptop Rs.81900", "... (Black) for Electronics Online", "... (Black) Price"
+        before = name
+        name = re.sub(r"(?:\s+Rs\.?\s?[\d,]*|\s+for Electronics|\s+Online|\s+Price)$", "", name.strip(" -|:,."))
+    name = re.sub(r"^(\w{3,}) \1\b", r"\1", name, flags=re.IGNORECASE)  # "Fastrack Fastrack Tick Tok"
     return name[:160]
 
 
@@ -267,15 +275,24 @@ def browse(category: str, saved_only: bool = False) -> tuple[dict, bool]:
     if saved is None:
         return {"category": key, "items": [], "fetched_at": None}, False
     items, fetched_at = saved
-    return {"category": key, "items": items, "fetched_at": fetched_at}, _is_old(fetched_at) and not saved_only
+    return {"category": key, "items": [{**i, "name": display_title(i["name"])} for i in items], "fetched_at": fetched_at}, _is_old(fetched_at) and not saved_only
 
 
 # Words that adjust the last request ("cheaper", "in red", "under 1000") instead of naming a new product.
 _REFINING = set(tokens("a an and any about below black but can cheap cheaper cheapest color colour do find for get give have i in "
                        "instead less like lower max me more need of one ones only or please price rs rupees inr same show some "
-                       "something than that the them these those to under up upto want what with within you"))
+                       "something than from by at that the them these those to under up upto want what with within you"))
 _COLORS = set(tokens("black white blue red green grey gray pink purple yellow orange brown beige gold silver navy maroon"))
 FOUND_LIMIT = 24
+
+
+def _unread(request: str, words: dict) -> set[str]:
+    """What the request asks for beyond its brand, features and ordinary words."""
+    text = strip_budget(request)
+    _, brand_at = read_brand(text)
+    plain = [w for i, w in enumerate(re.findall(r"[a-z0-9]+", text.casefold())) if i not in brand_at]
+    known = set(tokens(" ".join([words["brand"] or "", *words["required_features"], *FILLER]))) | _REFINING | _COLORS
+    return {t for t in tokens(" ".join(plain)) if t not in known and not t.isdigit()}
 
 
 def _refines(request: str, words: dict) -> bool:
@@ -306,6 +323,8 @@ def find_saved(request: str, previous: dict | None = None) -> dict:
         subject = category if category != OTHER else previous.get("search_text") or ""
         text = " ".join(dict.fromkeys([*features, subject])).strip() or text
     found = []
+    # "samsung charger" names something ATLAS has no category for: only products that say so in their name fit it.
+    unread = _unread(request, words) if category == OTHER else set()
     if category != OTHER or words["brand"]:
         for name in ([category] if category != OTHER else list(BROWSE_SEARCHES)):
             saved = _saved(name)
@@ -313,7 +332,9 @@ def find_saved(request: str, previous: dict | None = None) -> dict:
                 price = item["indicative_price_paise"]
                 if budget and (price is None or price > budget * 100):
                     continue
-                name_text = item["name"].replace("at Reliance Digital", " at Reliance Digital")  # "Blackat Reliance Digital"
+                name_text = display_title(item["name"])
+                if unread and not unread <= set(tokens(name_text)):
+                    continue
                 # A colour must be in the name: page text also lists the colours of other options.
                 if all(feature_match(f, name_text, "" if set(tokens(f)) & _COLORS else item["snippet"]) for f in features):
                     found.append({**item, "category": name})
@@ -326,7 +347,7 @@ def find_saved(request: str, previous: dict | None = None) -> dict:
             turn[item["seller"]] += 1
         found.sort(key=lambda i: i.pop("_order"))
     return {"category": category, "brand": words["brand"], "required_features": features, "max_price_rupees": budget,
-            "search_text": text[:500], "total": len(found), "items": found[:FOUND_LIMIT]}
+            "search_text": text[:500], "total": len(found), "items": [{**i, "name": display_title(i["name"])} for i in found[:FOUND_LIMIT]]}
 
 
 def saved_item(category: str, item_id: str) -> tuple[str, dict | None]:

@@ -35,7 +35,7 @@ class IntentBindingTests(unittest.TestCase):
             intent=intent,
         )
 
-    def add_live_candidate(self, expires_in_minutes=5, domain="www.apple.com", title="Black Backpack with Laptop Compartment", snippet="Black backpack with a padded laptop compartment"):
+    def add_live_candidate(self, expires_in_minutes=5, domain="www.apple.com", title="Black Backpack with Laptop Compartment", snippet="Black backpack with a padded laptop compartment, ₹2,500"):
         from datetime import timedelta
         created = datetime.now(UTC)
         candidate_id = "candidate-test"
@@ -48,7 +48,7 @@ class IntentBindingTests(unittest.TestCase):
             )
         return candidate_id
 
-    def live_request(self, candidate_id, price=250_000, price_checked=True):
+    def live_request(self, candidate_id, price=None, price_checked=True):
         return PurchaseRequest(
             mandate_id=self.mandate.mandate_id,
             request="Find a black backpack with laptop compartment",
@@ -86,7 +86,7 @@ class IntentBindingTests(unittest.TestCase):
 
     def test_one_click_simulation_rejects_preview_without_inr_price(self):
         candidate_id = self.add_live_candidate(snippet="Backpack listed at $25")
-        with self.assertRaisesRegex(ValueError, "does not know this product's price"):
+        with self.assertRaisesRegex(ValueError, "no price of its own"):
             self.service.create_proposal(PurchaseRequest(
                 mandate_id=self.mandate.mandate_id,
                 request="Find a black backpack with laptop compartment",
@@ -128,13 +128,35 @@ class IntentBindingTests(unittest.TestCase):
         self.assertIn("USER_SELECTED_OPTIONS_MISSING", result.message)
 
     def test_live_candidate_price_over_budget_is_blocked(self):
-        proposal = self.service.create_proposal(self.live_request(self.add_live_candidate(), price=350_000))
+        proposal = self.service.create_proposal(self.live_request(self.add_live_candidate(snippet="Black backpack with a laptop compartment, ₹3,500")))
         self.assertEqual(proposal.policy_status, "blocked")
         self.assertIn("OVER_USER_BUDGET", proposal.reason_codes)
 
+    def test_a_typed_price_is_never_paid(self):
+        priced = self.add_live_candidate()
+        for price in (100, 249_900, 250_100):
+            with self.assertRaisesRegex(ValueError, "cannot pay a different one"):
+                self.service.create_proposal(self.live_request(priced, price=price))
+        with database.database() as conn:
+            conn.execute("UPDATE search_candidates SET snippet='Black backpack with a laptop compartment'")
+        with self.assertRaisesRegex(ValueError, "no price of its own"):
+            self.service.create_proposal(self.live_request(priced, price=250_000))
+
+    def test_approval_blocks_a_price_other_than_the_one_atlas_holds(self):
+        proposal = self.service.create_proposal(self.live_request(self.add_live_candidate()))
+        product = {**proposal.product.model_dump(mode="json"), "price_paise": 100}
+        with database.database() as conn:
+            conn.execute("UPDATE proposals SET product_json=? WHERE proposal_id=?", (database.json_dump(product), proposal.proposal_id))
+        self.assertIn("PRICE_CHANGED", self.service.review(proposal.proposal_id, "approve", HOME).message)
+
+    def test_a_page_that_lists_many_products_cannot_be_paid(self):
+        listing = self.add_live_candidate(title="10 Best Backpacks Under 3000")
+        with self.assertRaisesRegex(ValueError, "lists many products"):
+            self.service.create_proposal(self.live_request(listing))
+
     def test_live_candidate_category_comes_from_listing_text(self):
         proposal = self.service.create_proposal(self.live_request(self.add_live_candidate(
-            title="Wireless Headphones", snippet="Wireless headphones with noise cancellation",
+            title="Wireless Headphones", snippet="Wireless headphones with noise cancellation, ₹2,500",
         )))
         self.assertEqual(proposal.policy_status, "blocked")
         self.assertIn("CATEGORY_MISMATCH", proposal.reason_codes)

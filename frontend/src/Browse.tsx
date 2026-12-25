@@ -19,7 +19,6 @@ export const CATEGORIES: { key: string; label: string; icon: string }[] = [
   { key: 'keyboard', label: 'Keyboards', icon: 'M2 6h20v12H2zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10' },
   { key: 'monitor', label: 'Monitors', icon: 'M3 4h18v12H3zM12 16v4M8 20h8' },
 ]
-const WALLET_PAISE = 2_000_000
 const rupees = (paise: number) => `₹${Math.round(paise / 100).toLocaleString('en-IN')}`
 export const hashFor = (key: string) => `#/c/${key.replace(' ', '-')}`
 
@@ -61,7 +60,8 @@ function Icon({ path }: { path: string }) {
 
 /** Store page titles carry sales text ("Buy … Online at …", "… Price in India"). Display only: the checks use the full title. */
 export function tidy(title: string) {
-  const short = title.replace(/^\s*(?:amazon\.in\s*:\s*)?(?:buy\s+)?/i, '').replace(/\s*(?:[-|:,]\s*)?(?:Rs\.?\s?[\d,]+\s*)?(?:Price in India|Online at |Online in India|at Best Price|\bat Reliance Digital|- Buy |: Flipkart\.com).*$/i, '').replace(/[\s\-|:,]+$/, '')
+  let short = title.replace(/[\u00bf\ufffd]/g, ' ').replace(/([a-z)])at (?=Reliance Digital|Tata CLiQ|Croma)/, '$1 at ').replace(/\s+/g, ' ').replace(/^\s*(?:amazon\.in\s*:\s*)?(?:buy\s+)?/i, '').replace(/\s*(?:[-|:,]\s*)?(?:Rs\.?\s?[\d,]+\s*)?(?:Price in India|Online at |Online in India|at Best Price|\bat Reliance Digital|- Buy |: Flipkart\.com).*$/i, '').replace(/[\s\-|:,]+$/, '')
+  for (let before = ''; short !== before;) { before = short; short = short.replace(/(?:\s+Rs\.?\s?[\d,]*|\s+for Electronics|\s+Online|\s+Price)$/, '').replace(/[\s\-|:,]+$/, '') }
   return short.length >= 6 ? short : title
 }
 
@@ -126,14 +126,14 @@ const ItemCard = memo(function ItemCard({ id, card, busy, locked, onAdd }: { id:
     <div className="item-body">
       <strong className={price ? undefined : 'no-price'}>{price ? rupees(price) : 'Price not known'}</strong>
       <small>{card.seller}</small>
-      <div className="buy-row"><button className="button" type="button" disabled={locked} aria-label={`Add ${tidy(card.name)} to cart`} onClick={() => onAdd(id, card)}>{busy ? 'One moment…' : 'Add to cart'}</button>
-        <button className="button quiet" type="button" disabled={locked} aria-label={`Buy ${tidy(card.name)} now`} onClick={() => onAdd(id, card, true)}>Buy now</button></div>
+      {!price ? <div className="buy-row"><a className="button quiet" href={card.url} target="_blank" rel="noreferrer" aria-label={`See ${tidy(card.name)} at the store`}>See at the store</a></div>
+      : <div className="buy-row"><button className="button" type="button" disabled={locked} aria-label={`Add ${tidy(card.name)} to cart`} onClick={() => onAdd(id, card)}>{busy ? 'One moment…' : 'Add to cart'}</button>
+        <button className="button quiet" type="button" disabled={locked} aria-label={`Buy ${tidy(card.name)} now`} onClick={() => onAdd(id, card, true)}>Buy now</button></div>}
     </div>
   </li>
 })
 
-/** price_rupees is only given for a product whose price ATLAS does not know. */
-export type Extras = { options?: string; price_rupees?: number }
+export type Extras = { options?: string }
 export type AddToCart = (category: string, item: BrowseItem, extras?: Extras) => Promise<void>
 
 /** One saved product, shown inside ATLAS. Reads saved products only; it never searches. */
@@ -142,7 +142,6 @@ export function ProductPage({ api, category, id, back, onAdd, onBuy }: { api: st
   const [data, setData] = useState<CategoryData | null>(saved?.items.some(i => i.item_id === id) ? saved : null)
   const [error, setError] = useState('')
   const [options, setOptions] = useState('')
-  const [price, setPrice] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     if (data) return
@@ -160,7 +159,7 @@ export function ProductPage({ api, category, id, back, onAdd, onBuy }: { api: st
     if (!item) return
     const buying = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'buy'
     setBusy(true)
-    await (buying ? onBuy : onAdd)(category, item, { options: options.trim() || undefined, price_rupees: known ? undefined : Number(price) })
+    await (buying ? onBuy : onAdd)(category, item, { options: options.trim() || undefined })
     setBusy(false)
   }
 
@@ -173,9 +172,9 @@ export function ProductPage({ api, category, id, back, onAdd, onBuy }: { api: st
       <form className="checkout-body confirm" onSubmit={add}>
         <div><h1>{tidy(item.name)}</h1><p className="note">{item.seller}</p></div>
         {known ? <div><p className="total">{rupees(known)}</p>{data?.fetched_at && <p className="note">Price seen {new Date(data.fetched_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })}</p>}</div>
-          : <label>Price (₹)<input type="number" required min="1" max="1000000" step="0.01" value={price} onChange={e => setPrice(e.target.value)} /><span>ATLAS does not know this price. Enter the one <a href={item.url} target="_blank" rel="noreferrer">shown at the store</a>.</span></label>}
-        <label>Color or size (optional)<input value={options} maxLength={160} onChange={e => setOptions(e.target.value)} /></label>
-        <div className="buy-row"><button className="button" type="submit" disabled={busy}>{busy ? 'One moment…' : 'Add to cart'}</button><button className="button quiet" type="submit" value="buy" disabled={busy}>Buy now</button></div>
+          : <><p className="no-price">Price not known</p><p>ATLAS only pays a price it has read itself, so it cannot buy this one for you.</p><a className="button" href={item.url} target="_blank" rel="noreferrer">See it at the store</a></>}
+        {known && <><label>Color or size (optional)<input value={options} maxLength={160} onChange={e => setOptions(e.target.value)} /></label>
+        <div className="buy-row"><button className="button" type="submit" disabled={busy}>{busy ? 'One moment…' : 'Add to cart'}</button><button className="button quiet" type="submit" value="buy" disabled={busy}>Buy now</button></div></>}
       </form>
     </div>}
   </section>
@@ -183,7 +182,7 @@ export function ProductPage({ api, category, id, back, onAdd, onBuy }: { api: st
 
 /** An endless page: this category, then saved products from the other categories, then both again reshuffled.
  *  Only opening a category for the first time can search the web. Scrolling never does. */
-export function CategoryPage({ api, category, onAdd, onBuy }: { api: string; category: string; onAdd: AddToCart; onBuy: AddToCart }) {
+export function CategoryPage({ api, category, capPaise, onAdd, onBuy }: { api: string; category: string; /** The most the account in use can spend. */ capPaise: number; onAdd: AddToCart; onBuy: AddToCart }) {
   const info = CATEGORIES.find(c => c.key === category)!
   const [data, setData] = useState<CategoryData | null>(opened.get(category) ?? null)
   const [others, setOthers] = useState<Card[] | null>(null)
@@ -220,7 +219,7 @@ export function CategoryPage({ api, category, onAdd, onBuy }: { api: string; cat
   // Before painting, so the page never shows its heading without its products.
   useLayoutEffect(() => { setSections(own.length ? [{ title: null, cards: shuffled(own) }] : []); setShown(BATCH) }, [own])
 
-  const fits = useCallback((card: Card) => !walletOnly || (priceOf(card) !== null && priceOf(card)! <= WALLET_PAISE), [walletOnly])
+  const fits = useCallback((card: Card) => !walletOnly || (priceOf(card) !== null && priceOf(card)! <= capPaise), [walletOnly, capPaise])
   const visible = useMemo(() => sections.map(section => {
     const cards = section.cards.filter(fits)
     if (sort !== 'mixed') cards.sort((a, b) => {
@@ -254,7 +253,6 @@ export function CategoryPage({ api, category, onAdd, onBuy }: { api: string; cat
   const latest = useRef({ onAdd, onBuy })
   useEffect(() => { latest.current = { onAdd, onBuy } })
   const add = useCallback(async (id: string, card: Card, now = false) => {
-    if (priceOf(card) === null) { window.location.hash = productHash(card.from, card.item_id); return } // its page asks for the price
     setAdding(id)
     await (now ? latest.current.onBuy : latest.current.onAdd)(card.from, card)
     setAdding(null)
@@ -266,13 +264,13 @@ export function CategoryPage({ api, category, onAdd, onBuy }: { api: string; cat
       <div><h1 id="browse-title">{info.label}</h1>
         {data?.fetched_at && <p>{data.items.length} products. Prices seen {new Date(data.fetched_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long' })}.</p>}</div>
       {own.length > 0 && <div className="browse-tools">
-        <label className="browse-check"><input type="checkbox" checked={walletOnly} onChange={e => { setWalletOnly(e.target.checked); setShown(BATCH) }} /> Under ₹20,000</label>
+        <label className="browse-check"><input type="checkbox" checked={walletOnly} onChange={e => { setWalletOnly(e.target.checked); setShown(BATCH) }} /> Under {rupees(capPaise)}</label>
         <Select className="browse-sort" label="Sort by" value={sort} options={[['mixed', 'Mixed'], ['low', 'Price: low to high'], ['high', 'Price: high to low']]} onChange={next => { setSort(next); setShown(BATCH) }} />
       </div>}
     </div>
     {!data && !error && <div className="item-grid" role="status" aria-label={`Loading ${info.label}`}>{Array.from({ length: 8 }, (_, i) => <div className="item-card item-loading" key={i} />)}</div>}
     {!data && error && <div className="browse-empty"><b>{info.label} could not be loaded</b><p>{error}</p><button className="button" type="button" onClick={() => setAttempt(n => n + 1)}>Try again</button></div>}
-    {data && !own.some(fits) && <div className="browse-empty"><b>{walletOnly ? `No ${info.label.toLowerCase()} under ₹20,000` : `No ${info.label.toLowerCase()} to show right now`}</b><p>{walletOnly ? 'Untick the filter to see every product.' : 'Ask for a product in the chat instead.'}</p></div>}
+    {data && !own.some(fits) && <div className="browse-empty"><b>{walletOnly ? `No ${info.label.toLowerCase()} under ${rupees(capPaise)}` : `No ${info.label.toLowerCase()} to show right now`}</b><p>{walletOnly ? 'Untick the filter to see every product.' : 'Ask for a product in the chat instead.'}</p></div>}
     {visible.map((section, n) => {
       const cards = section.cards.slice(0, Math.max(0, left))
       left -= section.cards.length

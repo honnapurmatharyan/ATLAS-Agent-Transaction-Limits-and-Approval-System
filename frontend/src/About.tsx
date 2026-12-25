@@ -12,7 +12,7 @@ function TryIt({ total, each, left }: { total: number; each: number; left: numbe
   const [known, setKnown] = useState(true)
   const [expired, setExpired] = useState(false)
   const checks: [boolean, string][] = [
-    [price <= each, `₹${price.toLocaleString('en-IN')} is ${price <= each ? 'within' : 'over'} the ₹${each.toLocaleString('en-IN')} allowed per item`],
+    [price <= each, `₹${price.toLocaleString('en-IN')} is ${price <= each ? 'within' : 'over'} the ₹${each.toLocaleString('en-IN')} allowed in one payment`],
     [price <= left, `The mandate has ₹${left.toLocaleString('en-IN')} left, which is ${price <= left ? 'enough' : 'not enough'}`],
     [known, known ? 'The store is on the approved list' : 'The store is not on the approved list'],
     [!expired, expired ? 'The mandate has run out' : 'The mandate is still valid'],
@@ -20,7 +20,7 @@ function TryIt({ total, each, left }: { total: number; each: number; left: numbe
   const allowed = checks.every(([ok]) => ok)
   return <div className="try">
     <div className="try-set">
-      <label>Price of the item: <b>₹{price.toLocaleString('en-IN')}</b><input type="range" min={0} max={most} step={Math.max(1, Math.round(most / 100))} value={price} onChange={e => setPrice(Number(e.target.value))} /></label>
+      <label>What the payment costs: <b>₹{price.toLocaleString('en-IN')}</b><input type="range" min={0} max={most} step={Math.max(1, Math.round(most / 100))} value={price} onChange={e => setPrice(Number(e.target.value))} /></label>
       <label className="tick"><input type="checkbox" checked={known} onChange={e => setKnown(e.target.checked)} /> The store is approved</label>
       <label className="tick"><input type="checkbox" checked={expired} onChange={e => setExpired(e.target.checked)} /> The 30 days are over</label>
     </div>
@@ -62,16 +62,17 @@ export default function About({ limit, account }: { limit: Limit | null; account
           <div><dt>Pay from</dt><dd>{accountLabel(account)}</dd></div>
           <div><dt>At most, in total</dt><dd>{rupees(total)}</dd></div>
           {limit && <div><dt>Left to spend</dt><dd>{rupees(limit.reserve_remaining_paise)}</dd></div>}
-          <div><dt>At most, per item</dt><dd>{rupees(each)}</dd></div>
+          <div><dt>At most, in one payment</dt><dd>{rupees(each)}</dd></div>
           <div><dt>Only at</dt><dd>{stores ? `${stores.slice(0, 4).join(', ')}${stores.length > 4 ? ` and ${stores.length - 4} more` : ''}` : 'the stores you approve'}</dd></div>
           <div><dt>Valid until</dt><dd>{limit ? new Date(limit.expires_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }) : '30 days from approval'}</dd></div>
         </dl>
       </figure>
       <ul className="rules">
-        <li><b>Each bank account has its own.</b> A savings account can have a mandate of up to ₹10,000, and a current account up to ₹50,000. An account can have one active mandate at a time.</li>
+        <li><b>Each bank account has its own.</b> An account can have one active mandate at a time.</li>
+        <li><b>Each account has a ceiling.</b> A savings account can spend ₹10,000 in any 30 days, and a current account ₹50,000. Removing a mandate and setting a new one does not start the count again.</li>
         <li><b>The money is set aside.</b> When you approve a mandate, that amount is reserved in the account. Each purchase comes out of it.</li>
         <li><b>You can cancel it at any time.</b> Whatever is unspent is released straight away.</li>
-        <li><b>It ends by itself.</b> After 30 days it stops working and the rest is released.</li>
+        <li><b>It ends by itself.</b> After its last day, 30 days at first, it stops working and the rest is released.</li>
       </ul>
     </section>
 
@@ -88,7 +89,7 @@ export default function About({ limit, account }: { limit: Limit | null; account
         <li><b>You find a product.</b> Browse a category, or tell the chat what you want, such as “black headphones under ₹2,000”.</li>
         <li><b>You choose where it goes.</b> Pick a saved address or add one.</li>
         <li><b>ATLAS makes a proposal.</b> No money moves yet.</li>
-        <li><b>The rules check it.</b> Amount, money left, expiry, store, type of product and your budget. If one fails, you are told which.</li>
+        <li><b>The rules check it.</b> Price, amount, money left, the last 30 days, expiry, store, type of product and your budget. If one fails, you are told which.</li>
         <li><b>You approve or decline.</b> Nothing is paid until you press Pay.</li>
         <li><b>The rules check it again.</b> Something may have changed since the proposal.</li>
         <li><b>It is paid once.</b> The bill goes to your Telegram, and you can follow the delivery.</li>
@@ -108,6 +109,7 @@ export default function About({ limit, account }: { limit: Limit | null; account
       <h2>How it protects you</h2>
       <div className="columns">
         <p><b>Fake shops are dropped.</b> Every seller is marked trusted, unknown or blocked from its web address. Look-alikes such as amaz0n-deals.in are left out. Unknown shops come with a warning and need your clear permission.</p>
+        <p><b>Prices cannot be made up.</b> ATLAS pays only the price it read itself. A different price is refused, and a product without a known price cannot be paid for at all.</p>
         <p><b>The record cannot be quietly changed.</b> Each limit, block and payment is written to a log in which every entry is sealed to the one before it. Editing or deleting an old entry breaks the chain, and ATLAS can detect it.</p>
       </div>
     </section>

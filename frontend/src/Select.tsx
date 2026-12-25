@@ -51,10 +51,10 @@ export default function Select({ label, value, options, onChange, className = ''
   return <div className={`select ${className}`}>
     <span id={`${id}l`}>{label}</span>
     <button ref={button} type="button" role="combobox" aria-haspopup="listbox" aria-expanded={open} aria-controls={`${id}o`} aria-labelledby={`${id}l ${id}v`} aria-activedescendant={open ? `${id}${at}` : undefined} onClick={() => open ? setOpen(false) : show()} onKeyDown={press}>
-      <span id={`${id}v`}>{options[chosen]?.[1]}</span><svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1.5l5 5 5-5" /></svg>
+      <span id={`${id}v`}>{options.find(([v]) => v === value)?.[1] ?? 'Choose'}</span><svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1.5l5 5 5-5" /></svg>
     </button>
     <ul ref={list} id={`${id}o`} className="select-list" role="listbox" aria-labelledby={`${id}l`} popover="manual">
-      {options.map(([v, text], n) => <li key={v} id={`${id}${n}`} role="option" aria-selected={n === chosen} className={n === at ? 'at' : undefined} onPointerMove={() => setAt(n)} onClick={() => pick(n)}>{text}</li>)}
+      {options.map(([v, text], n) => <li key={v} id={`${id}${n}`} role="option" aria-selected={v === value} className={n === at ? 'at' : undefined} onPointerMove={() => setAt(n)} onClick={() => pick(n)}>{text}</li>)}
     </ul>
   </div>
 }

@@ -429,7 +429,7 @@ _SYNONYMS = {
     "type": {"usb"}, "usb": {"type"},
 }
 # Words that never make a feature on their own: they describe use, not the product.
-_FILLER = {
+FILLER = {
     "a", "an", "the", "for", "with", "and", "or", "of", "my", "me", "in", "to", "on", "i", "want", "need",
     "looking", "buy", "get", "show", "find", "please", "some", "good", "best", "nice", "cheap", "new",
     "colour", "color", "design", "type", "style", "feature", "features", "model", "version", "edition",
@@ -473,7 +473,7 @@ def ground_features(features: list[str], request: str, brand: str | None, catego
             continue
         if brand_key and "".join(words) == brand_key:
             continue
-        kept = [w for w in words if w not in _FILLER and w not in brand_words]
+        kept = [w for w in words if w not in FILLER and w not in brand_words]
         if brand_key:
             # Drop a brand split across words ("wild" + "craft").
             joined = "".join(kept)

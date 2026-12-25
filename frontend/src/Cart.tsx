@@ -3,7 +3,7 @@ import { type ReactNode, useState } from 'react'
 import { Photo, iconFor, productHash, tidy } from './Browse'
 import { inr, useCount } from './depth'
 
-export type CartItem = { cart_item_id: string; category: string; item_id: string; name: string; seller: string; url: string | null; image_url: string | null; options: string; quantity: number; price_paise: number | null; price_typed: boolean }
+export type CartItem = { cart_item_id: string; category: string; item_id: string; name: string; seller: string; url: string | null; image_url: string | null; options: string; quantity: number; price_paise: number | null; available: boolean }
 export type CartData = { items: CartItem[]; count: number; total_paise: number }
 type Props = {
   cart: CartData | null
@@ -28,7 +28,7 @@ function Item({ item, busy, onQuantity }: { item: CartItem; busy: boolean; onQua
     <div className="cart-what">
       <a href={productHash(item.category, item.item_id)}>{name}</a>
       <small>{item.seller}{item.options && `, ${item.options}`}</small>
-      {item.price_paise === null ? <p className="warning">No longer available. Remove it to continue.</p>
+      {item.price_paise === null ? <p className="warning">{item.available ? 'ATLAS has no price for this, so it cannot pay for it.' : 'No longer available.'} Remove it to continue.</p>
         : <div className="stepper" role="group" aria-label={`Quantity of ${name}`}>
           <button className="icon-button" type="button" aria-label="One less" disabled={busy || item.quantity === 1} onClick={() => onQuantity(item.cart_item_id, item.quantity - 1)}>−</button>
           <span aria-live="polite"><i key={item.quantity}>{item.quantity}</i></span>

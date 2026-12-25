@@ -283,6 +283,7 @@ def initialize_database() -> None:
             ("page_price_origin", "TEXT"),
             ("page_options", "TEXT"),
             ("dismissed_at", "TEXT"),
+            ("user_id", "TEXT"),  # whose captured item it is
         ):
             if column not in candidate_columns:
                 conn.execute(f"ALTER TABLE search_candidates ADD COLUMN {column} {ddl}")
@@ -298,7 +299,7 @@ def initialize_database() -> None:
         conn.execute("DROP INDEX IF EXISTS idx_wallet_user")
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_wallet_bank_account ON wallet_accounts(bank_account_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_mandates_user ON mandates(user_id, created_at)")
-        conn.execute("PRAGMA user_version = 11")
+        conn.execute("PRAGMA user_version = 12")
         seed_time = datetime.now(UTC).isoformat()
         inserted = conn.execute(
             "INSERT OR IGNORE INTO wallet_accounts(account_id,owner_name,account_type,balance_paise,reserved_paise,created_at) VALUES ('demo-customer','ATLAS Demo Customer','customer',2000000,0,?)",

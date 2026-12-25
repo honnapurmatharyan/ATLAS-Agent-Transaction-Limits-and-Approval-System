@@ -4,6 +4,7 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { type BrowseItem, Photo, iconFor, productHash, tidy } from './Browse'
 import type { Need, SearchCandidate } from './App'
+import { keepInside } from './depth'
 
 type FoundItem = BrowseItem & { category: string }
 type Reading = { category: string; brand: string | null; required_features: string[]; max_price_rupees: number | null; search_text: string }
@@ -32,8 +33,11 @@ function describe(reading: Reading, total: number, noun: [string, string] = ['ma
   return `${total} ${noun[total === 1 ? 0 : 1]}${words ? ` for ${words}` : ''}${limit}.`
 }
 
-export default function Chat({ api, walletRupees, canQuickBuy, asked, onChooseWeb, onQuickBuy }: {
+export default function Chat({ api, home, hidden, walletRupees, canQuickBuy, asked, onChooseWeb, onQuickBuy }: {
   api: string
+  /** The button is a small round one away from the home page, and gone where it would cover the way to pay. */
+  home: boolean
+  hidden: boolean
   walletRupees: number
   canQuickBuy: (item: SearchCandidate) => boolean
   /** A request typed on the home page. A new object is a new request. */
@@ -109,7 +113,7 @@ export default function Chat({ api, walletRupees, canQuickBuy, asked, onChooseWe
       const need: Need = { request: from.request, category: reading.category, features: reading.required_features, budget_rupees: reading.max_price_rupees ?? walletRupees }
       const run = await call<{ candidates: SearchCandidate[] }>('/agent/search', { ...intent(need), request: (reading.search_text || from.request).slice(0, 500) })
       if (!run.candidates.length) add({ from: 'atlas', text: 'I found nothing that fits. Try fewer details or a higher budget.' })
-      else add({ from: 'atlas', text: `${describe(reading, run.candidates.length, ['web result', 'web results'])} Prices are not checked.`, web: { candidates: run.candidates, need, ai: 'offer' } })
+      else add({ from: 'atlas', text: `${describe(reading, run.candidates.length, ['web result', 'web results'])} Prices are as the search saw them.`, web: { candidates: run.candidates, need, ai: 'offer' } })
     } catch (e) { add({ from: 'atlas', text: (e as Error).message }) }
     finally { setBusy('') }
   }
@@ -148,10 +152,10 @@ export default function Chat({ api, walletRupees, canQuickBuy, asked, onChooseWe
   const shown = <T,>(message: Message, list: T[]) => expanded.includes(message.id) ? list : list.slice(0, FIRST)
 
   return <>
-    <button ref={launcher} className="chat-open" type="button" aria-expanded={open} aria-controls="chat" hidden={open} onClick={() => setOpen(true)}>
+    <button ref={launcher} className={home ? 'chat-open' : 'chat-open small'} type="button" aria-expanded={open} aria-controls="chat" hidden={open || hidden} onClick={() => setOpen(true)}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-5 4v-4H4z" /></svg><span>Ask for a product</span>
     </button>
-    {open && <section id="chat" className="chat" role="dialog" aria-label="Ask for a product" onKeyDown={e => { if (e.key === 'Escape') close() }}>
+    {open && <section id="chat" className="chat" role="dialog" aria-label="Ask for a product" onKeyDown={e => { keepInside(e); if (e.key === 'Escape') close() }}>
       <div className="chat-head"><h2>What are you looking for?</h2><button className="icon-button" type="button" aria-label="Close chat" onClick={close}>×</button></div>
       <div className="chat-log" ref={log} role="log" aria-live="polite">
         {messages.length === 0 && <div className="chat-examples">{EXAMPLES.map(example => <button key={example} type="button" onClick={() => ask(example)}>{example}</button>)}</div>}
@@ -171,7 +175,8 @@ export default function Chat({ api, walletRupees, canQuickBuy, asked, onChooseWe
             <div>{item.indicative_price_paise ? <strong>{price(item.indicative_price_paise)}</strong> : <small>Price not known</small>}<small>{item.allowlisted_site}</small></div>
             {item.seller_trust === 'unknown' && <p className="warning">Unknown seller</p>}
             <div className="chat-row">
-              <button className="button" type="button" onClick={() => { (canQuickBuy(item) ? onQuickBuy : onChooseWeb)(item, message.web!.need); setOpen(false) }}>Buy now</button>
+              {item.one_product === false ? <a className="button quiet" href={item.url} target="_blank" rel="noreferrer">Open this list of products</a>
+              : <button className="button" type="button" onClick={() => { (canQuickBuy(item) ? onQuickBuy : onChooseWeb)(item, message.web!.need); setOpen(false) }}>{item.indicative_price_paise ? 'Buy now' : 'Look closer'}</button>}
             </div>
           </li>)}</ul>}
           {(message.items || message.web) && <div className="chat-row">

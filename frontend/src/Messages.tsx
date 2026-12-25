@@ -32,7 +32,7 @@ export function Toasts({ check, notice }: { check: number; notice: Notice | null
 }
 
 type Person = { person_id: string; name: string; username: string | null }
-type Status = { bot: string | null; linked: boolean; people: Person[] }
+type Status = { bot: string | null; linked: boolean; mine?: boolean; people: Person[] }
 
 /** One chat gets everything. Anyone can write to a bot, so the person says which account is theirs. */
 function Telegram() {
@@ -51,7 +51,7 @@ function Telegram() {
   if (!status) return null
   return <div className="telegram">
     {status.linked ? <><p><b>Telegram is connected.</b> Login codes, payments, bills and order updates go there.</p>
-      <button className="link" type="button" onClick={() => change('DELETE', '/telegram')}>Disconnect</button></>
+      {status.mine ? <button className="link" type="button" onClick={() => change('DELETE', '/telegram')}>Disconnect</button> : <p className="note">Only the profile that connected it can disconnect it.</p>}</>
       : !status.bot ? <p>ATLAS cannot reach your Telegram bot. Check the internet.</p>
         : status.people.length ? <><p>Which one is you?</p><ul className="people">{status.people.map(p => <li key={p.person_id}><span><b>{p.name}</b>{p.username && <small>@{p.username}</small>}</span>
           <button className="button" type="button" onClick={() => change('POST', '/telegram/connect', { person_id: p.person_id })}>This is me</button></li>)}</ul></>

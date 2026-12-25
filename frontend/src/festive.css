@@ -73,6 +73,7 @@ body:has(.page.account) .scene::after{opacity:.6}
 .hero form:focus-within{outline:2px solid var(--gold);outline-offset:3px}
 .hero input{flex:1;min-width:0;height:46px;padding:0 16px;background:none;border:0;font-size:16px;outline:none}.hero input::placeholder{color:#c9beb0}
 .hero form .button{margin-bottom:3px;padding:0 26px}
+.promise{width:fit-content;max-width:100%;margin-top:14px;padding:8px 14px;border-radius:10px;background:rgba(10,9,9,.62);color:var(--bone)}.promise a{color:var(--pale)}
 
 /* A dropdown: a sunken field, and a list on a raised plate */
 .select{display:inline-flex;align-items:center;gap:12px;min-width:0;max-width:100%;color:var(--ash)}

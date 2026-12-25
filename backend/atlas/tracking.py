@@ -17,8 +17,8 @@ from .profile_store import seal, unseal
 # (key, title, detail, time after payment). Sped up, so that a demo reaches the end while someone watches.
 STEPS = [
     ("ordered", "Order placed", "Your payment went through.", timedelta(0)),
-    ("packed", "Packed", "Your items are in the box.", timedelta(seconds=30)),
-    ("shipped", "Shipped", "Your parcel left the warehouse.", timedelta(seconds=90)),
+    ("packed", "Packed", "Your items are in the box.", timedelta(minutes=1)),
+    ("shipped", "Shipped", "Your parcel left the warehouse.", timedelta(minutes=2)),
     ("out_for_delivery", "Out for delivery", "Your parcel is close to your address.", timedelta(minutes=3)),
     ("delivered", "Delivered", "Your parcel arrived.", timedelta(minutes=5)),
 ]

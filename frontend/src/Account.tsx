@@ -155,7 +155,7 @@ function BankForm({ holder, onAdded, onCancel }: { holder: string; onAdded: () =
   }
   return <form className="fields bank-form" onSubmit={submit}>
     <BankPicker value={bank} onChange={setBank} />
-    <fieldset><legend>Account type</legend><div className="choices">{[['savings', 'Savings', '₹10,000'], ['current', 'Current', '₹50,000']].map(([key, label, most]) => <label key={key}><input type="radio" name="type" checked={type === key} onChange={() => setType(key)} /><span>{label}<small>Limit up to {most}</small></span></label>)}</div></fieldset>
+    <fieldset><legend>Account type</legend><div className="choices">{[['savings', 'Savings', '₹10,000'], ['current', 'Current', '₹50,000']].map(([key, label, most]) => <label key={key}><input type="radio" name="type" checked={type === key} onChange={() => setType(key)} /><span>{label}<small>{most} in 30 days</small></span></label>)}</div></fieldset>
     <dl className="made-up"><div><dt>Account holder</dt><dd>{holder}</dd></div><div><dt>Account number and IFSC</dt><dd>Made up by ATLAS</dd></div></dl>
     {error && <p className="warning" role="alert">{error}</p>}
     <div className="chat-row"><button className="button" type="submit" disabled={busy || !bank}>{busy ? 'Adding…' : 'Add account'}</button>{onCancel && <button className="link" type="button" onClick={onCancel}>Cancel</button>}</div>
@@ -174,7 +174,7 @@ function BankCard({ account, holder, onRemove }: { account: BankAccount; holder:
   const [turned, setTurned] = useState(false)
   return <li><Card account={account} holder={holder} label={`${accountLabel(account)}, turn over`} turned={turned} onPress={() => setTurned(true)} back={<>
     <span className="stripe" aria-hidden="true" />
-    <dl><div><dt>IFSC</dt><dd>{account.ifsc}</dd></div><div><dt>Spending limit up to</dt><dd>₹{(account.limit_cap_paise / 100).toLocaleString('en-IN')}</dd></div></dl>
+    <dl><div><dt>IFSC</dt><dd>{account.ifsc}</dd></div><div><dt>Can spend in 30 days</dt><dd>₹{(account.limit_cap_paise / 100).toLocaleString('en-IN')}</dd></div></dl>
     <div className="chat-row"><button className="link" type="button" onClick={() => setTurned(false)}>Turn back</button>
       {onRemove && <button className="link" type="button" aria-label={`Remove ${account.bank_name} account ending ${account.account_number.slice(-4)}`} onClick={onRemove}>Remove</button>}</div>
   </>} /></li>

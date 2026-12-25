@@ -8,6 +8,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPE
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
 from . import cart, messages, telegram, tracking
 from .bank_store import add_account, get_account, initialize_bank_store, list_accounts, remove_account
@@ -22,8 +23,8 @@ from .vision import VisionConfigurationError, VisionProviderError, analyze_refer
 from .seller_trust import assess_url, label_results, seller_host_for_url
 from .page_inspection import inspect_product_page
 from .profile_store import (RESEND_AFTER, SESSION_LIFETIME, CodeError, CodeWaitError, NameMismatchError, ProfileStoreError,
-                            end_session, forget_owner_chat, initialize_profile_store, issue_code, list_addresses, owner_chat,
-                            read_profile, remove_address, rename_profile, save_address, session_user, start_login,
+                            end_session, forget_owner_chat, initialize_profile_store, issue_code, list_addresses, may_unlink_owner_chat, owner_chat,
+                            read_profile, remember_linker, remove_address, rename_profile, save_address, session_user, start_login,
                             start_session, use_address, use_code)
 from .schemas import (Address, AddressInput, BankAccount, BankAccountCreate, Cart, CartAdd, CartQuantity, CodeEntry, LoginCode,
                       Me, OrderCreate, ProfileName, Purchase, ReviewOrder, SignIn, TelegramConnect, TelegramStatus, UserMessage)
@@ -45,6 +46,10 @@ async def lifespan(_: FastAPI):
     initialize_database()
     initialize_profile_store()
     initialize_bank_store()
+    with database() as conn:
+        linked = conn.execute("SELECT json_extract(details_json,'$.user_id') FROM audit_events WHERE event_type='telegram_linked' ORDER BY seq DESC LIMIT 1").fetchone()
+    if linked and linked[0]:
+        remember_linker(linked[0])
     stop = threading.Event()
     for work in (tracking.keep_telling, telegram.keep_answering):
         threading.Thread(target=work, args=(stop,), daemon=True).start()
@@ -72,7 +77,8 @@ def user_service(user_id: str = Depends(require_login)) -> AtlasService:
     return AtlasService(user_id)
 
 
-app = FastAPI(title="ATLAS", description="Agent payment security testbed", version="0.4.0", lifespan=lifespan,
+app = FastAPI(title="ATLAS", description="Agent payment security testbed", version="0.5.0", lifespan=lifespan,
+              docs_url=None, redoc_url=None, openapi_url=None,  # nothing about the API is shown without a login
               dependencies=[Depends(require_login)])
 app.add_middleware(
     CORSMiddleware,
@@ -82,6 +88,10 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["*"],
 )
+
+
+# A web page elsewhere can point its own name at this computer; only these names are answered.
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])  # testserver: the tests
 
 
 @app.get("/api/health")
@@ -186,7 +196,10 @@ def remove_bank_account(account_id: str, background: BackgroundTasks, user_id: s
     """Remove an account and its spending limit. Past payments stay in the ledger."""
     if get_account(user_id, account_id) is None:
         raise HTTPException(status_code=404, detail="Bank account not found")
-    AtlasService(user_id).close_bank_account(account_id)
+    try:
+        AtlasService(user_id).close_bank_account(account_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     background.add_task(messages.deliver, user_id)
     remove_account(user_id, account_id)
     _account_event("bank_account_removed", user_id, "removed", account_id=account_id)
@@ -206,13 +219,13 @@ def _store_candidates(results: list[dict]) -> list[dict]:
                 continue
             assessment = assess_url(item["url"])
             item = {**item, "allowlisted_site": assessment.label, "seller_trust": assessment.tier,
-                    "seller_trust_reason": assessment.reason}
+                    "seller_trust_reason": assessment.reason, "one_product": not looks_like_listing_page(item["title"], item["url"])}
             expires = created + timedelta(minutes=5)
             conn.execute(
                 "INSERT INTO search_candidates(candidate_id,title,url,source_domain,snippet,created_at,expires_at) VALUES (?,?,?,?,?,?,?)",
                 (item["candidate_id"], item["title"], item["url"], domain, item["snippet"], created.isoformat(), expires.isoformat()),
             )
-            safe_results.append({**item, "indicative_price_paise": listing_price_paise(item["url"], item["snippet"], item["title"])})
+            safe_results.append({**item, "indicative_price_paise": listing_price_paise(item["url"], item["snippet"], item["title"]) if item["one_product"] else None})
         conn.commit()
     return safe_results
 
@@ -431,7 +444,7 @@ def get_cart(user_id: str = Depends(require_login)) -> dict:
 def add_to_cart(payload: CartAdd, user_id: str = Depends(require_login)) -> dict:
     """Put a saved product in the cart. Nothing is proposed or paid."""
     try:
-        cart.add_item(user_id, payload.category, payload.item_id, payload.options, payload.price_paise)
+        cart.add_item(user_id, payload.category, payload.item_id, payload.options)
     except UnknownCategoryError as exc:
         raise HTTPException(status_code=404, detail="ATLAS has no such category.") from exc
     except ValueError as exc:
@@ -481,20 +494,22 @@ def list_purchases(service: AtlasService = Depends(user_service)) -> list[dict]:
 def telegram_status(user_id: str = Depends(require_login)) -> dict:
     """Until a chat is connected, this also lists who wrote to the bot, for the user to point out themselves."""
     linked = owner_chat() is not None
-    return {"bot": telegram.bot_name(), "linked": linked, "people": [] if linked else telegram.people()}
+    return {"bot": telegram.bot_name(), "linked": linked, "mine": linked and may_unlink_owner_chat(user_id), "people": [] if linked else telegram.people()}
 
 
 @app.post("/api/telegram/connect", response_model=TelegramStatus)
 def connect_telegram(payload: TelegramConnect, user_id: str = Depends(require_login)) -> dict:
     """The signed-in user says which Telegram account is theirs. Every code and message then goes there."""
-    if not telegram.connect(payload.person_id):
+    if not telegram.connect(payload.person_id, user_id):
         raise HTTPException(status_code=409, detail="This Telegram account could not be connected. Press Start in the bot again.")
     _account_event("telegram_linked", user_id, "allowed")
-    return {"bot": telegram.bot_name(), "linked": True}
+    return {"bot": telegram.bot_name(), "linked": True, "mine": True}
 
 
 @app.delete("/api/telegram")
 def disconnect_telegram(user_id: str = Depends(require_login)) -> dict[str, str]:
+    if not may_unlink_owner_chat(user_id):
+        raise HTTPException(status_code=403, detail="Only the profile that connected Telegram can disconnect it.")
     forget_owner_chat()
     _account_event("telegram_unlinked", user_id, "removed")
     return {"status": "unlinked"}
@@ -556,9 +571,7 @@ def verify_audit() -> dict:
 
 @app.get("/api/wallet", response_model=list[WalletSnapshot])
 def wallet_snapshot(service: AtlasService = Depends(user_service)) -> list[dict]:
-    """The demo money in each of the user's bank accounts."""
-    current = {a["account_id"] for a in list_accounts(service.user_id)}
-    return [w for w in service.wallet_snapshot() if w["bank_account_id"] in current]
+    return service.wallet_snapshot()
 
 
 @app.get("/api/wallet/ledger", response_model=list[LedgerEntry])
@@ -600,6 +613,7 @@ def assess_seller(url: str = Query(min_length=8, max_length=2000)) -> dict[str, 
 @app.post("/api/cart/capture")
 def capture_cart_item(
     payload: CartCaptureInput,
+    request: Request,
     origin: str | None = Header(default=None),
     x_atlas_extension: str | None = Header(default=None),
 ) -> dict:
@@ -608,20 +622,20 @@ def capture_cart_item(
         raise HTTPException(status_code=403, detail="Only the ATLAS browser extension can add captured items.")
     try:
         return record_capture(payload.url, payload.title, payload.page_price_paise, payload.price_text,
-                              payload.selected_options, payload.price_origin)
+                              payload.selected_options, payload.price_origin, session_user(request.cookies.get(SESSION_COOKIE)))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.get("/api/cart/latest")
-def latest_cart_capture(category: str = Query(default="other", max_length=80)) -> dict:
+def latest_cart_capture(category: str = Query(default="other", max_length=80), user_id: str = Depends(require_login)) -> dict:
     key = canonical_category(category)
-    return {"capture": latest_capture(key if is_known_category(key) else "other")}
+    return {"capture": latest_capture(key if is_known_category(key) else "other", user_id)}
 
 
 @app.post("/api/cart/captures/{capture_id}/dismiss")
-def dismiss_cart_capture(capture_id: str) -> dict[str, str]:
-    if not dismiss_capture(capture_id):
+def dismiss_cart_capture(capture_id: str, user_id: str = Depends(require_login)) -> dict[str, str]:
+    if not dismiss_capture(capture_id, user_id):
         raise HTTPException(status_code=404, detail="Captured item not found")
     return {"status": "dismissed"}
 

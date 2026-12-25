@@ -46,6 +46,8 @@ class MandateCreate(BaseModel):
     # Sellers outside the trusted list may be included only when the user explicitly
     # acknowledges each one. Look-alike/blocked sellers are always rejected.
     acknowledged_unknown_sellers: list[str] = Field(default_factory=list, max_length=60)
+    # An active limit on the same account that this one takes the place of, in one step.
+    replaces_mandate_id: str | None = Field(default=None, max_length=64)
 
     @model_validator(mode="after")
     def per_transaction_must_fit_total(self):
@@ -92,6 +94,7 @@ class PurchaseRequest(BaseModel):
     request: str = Field(min_length=3, max_length=1000)
     intent: PurchaseIntent
     candidate_id: str | None = None
+    # What the user saw and agreed to. It never sets the price: it must equal the one ATLAS holds.
     confirmed_price_paise: int | None = Field(default=None, gt=0, le=100_000_000)
     price_checked_by_user: bool = False
     selected_options: str | None = Field(default=None, max_length=160)
@@ -144,6 +147,7 @@ class ProductSearchResult(BaseModel):
     allowlisted_site: str  # seller display name (kept for API compatibility)
     seller_trust: Literal["trusted", "unknown"] = "trusted"
     seller_trust_reason: str = ""
+    one_product: bool = True  # False for a list, review or search page: nothing on it can be bought
 
 
 class AgentPick(ProductSearchResult):
@@ -353,8 +357,6 @@ class CartAdd(BaseModel):
     category: str = Field(min_length=1, max_length=80)
     item_id: str = Field(min_length=1, max_length=64)
     options: str | None = Field(default=None, max_length=160)
-    # Used only when ATLAS does not know the product's price.
-    price_paise: int | None = Field(default=None, gt=0, le=100_000_000)
 
 
 class CartQuantity(BaseModel):
@@ -371,8 +373,8 @@ class CartItem(BaseModel):
     image_url: str | None
     options: str
     quantity: int
-    price_paise: int | None
-    price_typed: bool
+    price_paise: int | None  # null when ATLAS holds no price, so the item cannot be paid for
+    available: bool
 
 
 class Cart(BaseModel):
@@ -535,6 +537,7 @@ class TelegramStatus(BaseModel):
     """bot is None when no working token is saved. people wrote to the bot and may be the owner; empty once connected."""
     bot: str | None
     linked: bool
+    mine: bool = False  # this profile connected it, so it may disconnect it
     people: list[TelegramPerson] = Field(default_factory=list)
 
 
@@ -603,6 +606,8 @@ class WalletSnapshot(BaseModel):
     reserved_paise: int
     available_paise: int
     account_type: str
+    spent_30_days_paise: int = 0
+    limit_left_paise: int = 0  # the largest limit the account can have now
 
 
 class LedgerEntry(BaseModel):

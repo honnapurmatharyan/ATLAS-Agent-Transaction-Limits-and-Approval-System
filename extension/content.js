@@ -151,7 +151,7 @@
         <div class="tag">ATLAS SIMULATION · NO REAL ORDER</div>
         <h2 id="title"></h2>
         <label for="price">Price shown on this page (₹)</label>
-        <input id="price" inputmode="decimal" placeholder="Enter the price you see" />
+        <input id="price" readonly />
         <label for="options">Your selected colour, size, model</label>
         <input id="options" maxlength="160" placeholder="e.g. Black · UK 8" />
         <p class="note">The store's real cart was not used. ATLAS will show this item for your review; fake money moves only if you approve it there.</p>
@@ -162,20 +162,17 @@
     $('title').textContent = product.title || 'Product on this page'
     const initialPrice = product.paise ? (product.paise / 100).toFixed(2) : ''
     $('price').value = initialPrice
-    if (!initialPrice && product.priceText) $('price').placeholder = `Page shows: ${product.priceText}`
+    if (!initialPrice) $('price').placeholder = product.priceText ? `Page shows: ${product.priceText}` : 'Not found, so ATLAS cannot pay for it'
     $('options').value = product.options
     const close = () => { host.remove(); overlayOpen = false }
     $('cancel').addEventListener('click', close)
     $('add').addEventListener('click', () => {
-      const typed = $('price').value.trim()
-      const paise = typed ? rupeesToPaise(typed) : null
-      if (typed && !paise) { $('msg').className = 'msg err'; $('msg').textContent = 'Enter a valid price, for example 11795 or 11795.00.'; return }
-      const edited = typed !== initialPrice
+      const paise = product.paise // only what the page itself says; nobody can type a price
       $('add').disabled = true
       $('msg').className = 'msg'; $('msg').textContent = 'Sending to ATLAS…'
       chrome.runtime.sendMessage({ type: 'capture', payload: {
         url: product.url, title: product.title || document.title, page_price_paise: paise,
-        price_text: paise ? '' : product.priceText, price_origin: paise ? (edited ? 'user' : product.priceOrigin) : (product.priceText ? 'page-text' : 'none'),
+        price_text: paise ? '' : product.priceText, price_origin: paise ? product.priceOrigin : (product.priceText ? 'page-text' : 'none'),
         selected_options: clean($('options').value, 160),
       } }, response => {
         if (response?.ok) {
