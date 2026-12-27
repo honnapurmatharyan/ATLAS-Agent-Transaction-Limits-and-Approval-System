@@ -1,6 +1,6 @@
-# ATLAS
+# ATLAS: Agent Transaction Limits and Approval System
 
-Automated Transaction Legitimacy and Assurance Structure: a security testbed for user-reviewed, agent-proposed purchases.
+A security testbed for user-reviewed, agent-proposed purchases.
 
 The current local web app uses live web search and optional image analysis when configured, a SQLite mandate store, a backend policy gate, and a fake-money ledger. Checkout carries the exact selected listing, its variant and the price ATLAS itself read into the review flow; nobody can type a price. You can open retailer listings, then simulate checkout in ATLAS. ATLAS does not submit retailer orders, connect to UPI, or move real money.
 
