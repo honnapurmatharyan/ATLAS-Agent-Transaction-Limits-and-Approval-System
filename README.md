@@ -11,7 +11,7 @@ ATLAS is a student research project about giving AI agents safe access to paymen
 AI assistants are starting to shop for people. An assistant can misread a request, pick the wrong product or be fooled by a fake shop, so it should not hold the keys to a bank account. ATLAS keeps two jobs apart: the agent **proposes** a purchase, and a separate set of rules that no AI can change **decides** whether it may reach you.
 
 ```mermaid
-flowchart LR
+flowchart TB
     A[You ask for a product] --> B[Agent finds and suggests]
     B --> C[Proposal, no money moves]
     C --> D{Rules check it}
