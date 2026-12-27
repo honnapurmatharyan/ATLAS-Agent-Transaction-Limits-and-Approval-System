@@ -14,7 +14,7 @@ Run once from the ATLAS folder (Windows PowerShell):
 powershell -ExecutionPolicy Bypass -File scripts\install-autostart.ps1
 ```
 
-From then on ATLAS starts hidden whenever you sign in, serving the API and the built interface at http://127.0.0.1:8000/. Use `scripts\stop-atlas.ps1` to stop it and `scripts\uninstall-autostart.ps1` to turn autostart off. Then install the browser extension once; see [extension/README.md](extension/README.md).
+From then on ATLAS starts hidden whenever you sign in, serving the API and the built interface at http://127.0.0.1:8000/, and starts again within about half a minute if it stops. It is off while the computer sleeps or is shut down. `scripts\stop-atlas.ps1` turns it off until you run `scripts\start-atlas.ps1`, and `scripts\uninstall-autostart.ps1` turns autostart off. Then install the browser extension once; see [extension/README.md](extension/README.md).
 
 For development you can still run the backend and the Vite dev server separately:
 
