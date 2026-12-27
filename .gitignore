@@ -15,3 +15,4 @@ dist/
 *.sqlite3-journal
 *.log
 *.log.err
+*.tsbuildinfo
