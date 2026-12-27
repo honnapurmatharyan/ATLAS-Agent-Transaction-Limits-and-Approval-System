@@ -81,7 +81,7 @@ class AccountCapTests(unittest.TestCase):
             self.limit(6_000, replaces_mandate_id=old.mandate_id)
         kept = self.service.get_mandate(old.mandate_id)
         self.assertEqual((kept.status, kept.reserve_remaining_paise), ("active", 250_100))
-        with self.assertRaisesRegex(ValueError, "already has a spending limit"):
+        with self.assertRaisesRegex(ValueError, "already has a mandate"):
             self.limit(6_000, replaces_mandate_id="another")
         new = self.limit(6_000, replaces_mandate_id=old.mandate_id)
         self.assertEqual((self.service.get_mandate(old.mandate_id).status, new.status), ("revoked", "active"))

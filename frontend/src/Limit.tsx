@@ -41,13 +41,13 @@ export default function Limit({ accounts, payFrom, onPayFrom, active, room, spen
     event.preventDefault(); setError('')
     const all = Number(total), each = Number(perItem)
     if (!(all >= 1) || !(each >= 1)) setError('Enter both amounts.')
-    else if (all > most) setError(`The limit on this account can be at most ₹${most.toLocaleString('en-IN')} now.`)
+    else if (all > most) setError(`The mandate on this account can be at most ₹${most.toLocaleString('en-IN')} now.`)
     else if (each > all) setError('The amount for one payment cannot be more than the total.')
     else onSet(all * 100, each * 100)
   }
   function changeTotal(digits: string) { setTotal(digits); if (Number(perItem) > Number(digits)) setPerItem(digits) }
 
-  return <section className="limit slab" aria-label="Spending limit">
+  return <section className="limit slab" aria-label="Mandate">
     {active ? <Gauge part={active.reserve_remaining_paise / active.max_total_paise} amount={active.reserve_remaining_paise} note={`left of ${inr(active.max_total_paise)}`} />
       : <Gauge part={Number(total) / cap} amount={Number(total) * 100} note={`of ₹${cap.toLocaleString('en-IN')} at most`} />}
     <div className="limit-side">
@@ -58,13 +58,14 @@ export default function Limit({ accounts, payFrom, onPayFrom, active, room, spen
           <div><dt>Most in one payment</dt><dd>{inr(active.max_per_transaction_paise)}</dd></div>
           <div><dt>Ends on</dt><dd>{new Date(active.expires_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}</dd></div>
         </dl>
-        <button className="button quiet" type="button" disabled={busy} onClick={onRemove}>Remove limit</button>
+        <button className="button quiet" type="button" disabled={busy} onClick={onRemove}>Remove mandate</button>
       </> : <form onSubmit={submit}>
+        <p className="note">A mandate is your permission for ATLAS to spend up to these amounts. You still approve every payment.</p>
         <Amount label="ATLAS can spend in total" name="Most ATLAS can spend in total, in rupees" value={total} most={most} onChange={changeTotal} />
         <Amount label="And in one payment" name="Most ATLAS can spend in one payment, in rupees" value={perItem} most={Math.min(most, Number(total))} onChange={setPerItem} />
-        <button className="button" type="submit" disabled={busy || most < 1}>Set limit</button>
+        <button className="button" type="submit" disabled={busy || most < 1}>Set mandate</button>
       </form>}
-      <p className="note">A {payFrom.account_type} account can spend ₹{cap.toLocaleString('en-IN')} in any 30 days, whichever limit it had.{spent > 0 && ` ${inr(spent)} of that is used.`}</p>
+      <p className="note">A {payFrom.account_type} account can spend ₹{cap.toLocaleString('en-IN')} in any 30 days, whichever mandate it had.{spent > 0 && ` ${inr(spent)} of that is used.`}</p>
       {(error || failed) && <p className="warning" role="alert">{error || failed}</p>}
     </div>
   </section>

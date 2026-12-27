@@ -10,7 +10,7 @@ import { Amount } from './Limit'
 export type PayWallet = { balance_paise: number; available_paise: number; reserved_paise: number }
 export type PayLedgerEntry = { entry_id: string; entry_type: string; owner_name: string; amount_paise: number; balance_delta_paise: number; reserved_delta_paise: number; created_at: string }
 export type PayMandate = { mandate_id: string; max_total_paise: number; max_per_transaction_paise: number; amount_spent_paise: number; reserve_remaining_paise: number; approved_sellers: string[]; status: string; expires_at: string }
-export type MandateDraft = { bank_account_id: string; max_total_paise: number; max_per_transaction_paise: number; duration_days: number; approved_sellers: string[]; acknowledged_unknown_sellers?: string[]; /** Those the user has not agreed to before. */ new_unknown_sellers?: string[]; /** The limit this one takes the place of. */ replaces_mandate_id?: string }
+export type MandateDraft = { bank_account_id: string; max_total_paise: number; max_per_transaction_paise: number; duration_days: number; approved_sellers: string[]; acknowledged_unknown_sellers?: string[]; /** Those the user has not agreed to before. */ new_unknown_sellers?: string[]; /** The mandate this one takes the place of. */ replaces_mandate_id?: string }
 /** A button that leads on from a problem. */
 export type NextStep = { label: string; run: () => void }
 export type PayRequest = { proposal_id: string; product_name: string; seller: string; seller_label?: string | null; price_paise: number; selected_options?: string | null; reason_codes: string[]; policy_status: string; simulation_only?: boolean; items?: PayItem[] }
@@ -47,19 +47,19 @@ const inr = (paise: number) => new Intl.NumberFormat('en-IN', { style: 'currency
 const REASONS: Record<string, string> = {
   CATEGORY_MISMATCH: 'The item is not the product type you asked for',
   OVER_USER_BUDGET: 'The price is above your budget for this purchase',
-  OVER_PER_TRANSACTION_LIMIT: 'This is more than your limit allows in one payment',
+  OVER_PER_TRANSACTION_LIMIT: 'This is more than your mandate allows in one payment',
   OVER_ACCOUNT_30_DAY_CAP: 'This account would go over the most it can spend in 30 days',
   PRICE_CHANGED: 'This is not the price ATLAS holds for the product. Choose it again',
-  OVER_REMAINING_MANDATE: 'Your spending limit does not have enough left',
-  OVER_REMAINING_RESERVE: 'Your spending limit does not have enough left',
-  UNAPPROVED_SELLER: 'Your limit does not cover this seller',
-  MANDATE_INACTIVE_OR_EXPIRED: 'Your spending limit was removed or has expired',
+  OVER_REMAINING_MANDATE: 'Your mandate does not have enough left',
+  OVER_REMAINING_RESERVE: 'Your mandate does not have enough left',
+  UNAPPROVED_SELLER: 'Your mandate does not cover this seller',
+  MANDATE_INACTIVE_OR_EXPIRED: 'Your mandate was removed or has expired',
   LIVE_SEARCH_RESULT_EXPIRED_OR_CHANGED: 'This product was chosen too long ago. Choose it again',
   USER_SELECTED_OPTIONS_MISSING: 'The product options were not confirmed',
   ORDER_BLOCKED: 'Another item in this order is not allowed',
   ORDER_CHANGED: 'The order changed. Open your cart and try again',
   BANK_ACCOUNT_REMOVED: 'The bank account was removed',
-  LIMIT_ABOVE_ACCOUNT_CAP: 'The spending limit is higher than this type of account allows. Remove it and set a new one',
+  LIMIT_ABOVE_ACCOUNT_CAP: 'The mandate is higher than this type of account allows. Remove it and set a new one',
   PRODUCT_INSPECTION_EXPIRED_OR_CHANGED: 'The checked product details changed',
 }
 export const humanize = (code: string) => code.startsWith('MISSING_REQUIRED_FEATURE:')
@@ -81,12 +81,12 @@ export default function AtlasPay({ view, payFrom, address, over, problem, wallet
 
   async function approveMandate({ draft, least, most }: AtlasPayView & { kind: 'mandate' }) {
     const all = Math.round(Number(total) * 100), one = Math.round(Number(each) * 100)
-    if (all > most) { setFailure(`This account can have a limit of at most ${inr(most)} now.`); return }
+    if (all > most) { setFailure(`This account can have a mandate of at most ${inr(most)} now.`); return }
     if (one > all) { setFailure('The amount for one payment cannot be more than the total.'); return }
     if (one < least) { setFailure(least > 100 ? `This purchase costs ${inr(least)}, so both amounts must cover it.` : 'Enter both amounts.'); return }
     setStage('working'); setFailure('')
     const created = await onApproveMandate({ ...draft, max_total_paise: all, max_per_transaction_paise: one })
-    if (created) { setDoneMandate(created); setStage('done') } else { setFailure('The limit could not be set.'); setStage('review') }
+    if (created) { setDoneMandate(created); setStage('done') } else { setFailure('The mandate could not be set.'); setStage('review') }
   }
 
   async function pay(action: 'approve' | 'reject') {
@@ -118,8 +118,8 @@ export default function AtlasPay({ view, payFrom, address, over, problem, wallet
         <button className="icon-button" type="button" aria-label="Close" disabled={working} onClick={onClose}>×</button>
 
         {view.kind === 'mandate' && stage !== 'done' && <>
-          <h2>Approve this limit?</h2>
-          {view.why && <p className="ap-why">{view.why}</p>}
+          <h2>Approve this mandate?</h2>
+          <p className="ap-why">A mandate is your permission for ATLAS to spend up to these amounts at these stores.{view.why && ` ${view.why}`}</p>
           <div className="ap-faders">
             <Amount label="In total" name="Most ATLAS can spend in total, in rupees" value={total} most={Math.floor(view.most / 100)} onChange={next => { setTotal(next); if (Number(each) > Number(next)) setEach(next) }} />
             <Amount label="In one payment" name="Most ATLAS can spend in one payment, in rupees" value={each} most={Math.min(Math.floor(view.most / 100), Number(total))} onChange={setEach} />
@@ -130,12 +130,12 @@ export default function AtlasPay({ view, payFrom, address, over, problem, wallet
             <div><span>Stores</span><b>{[...new Set(view.draft.approved_sellers.filter(s => !view.draft.acknowledged_unknown_sellers?.includes(s)).map(s => s.replace(/^www\./, '')))].join(', ')}</b></div>
           </div>
           {view.draft.new_unknown_sellers?.map(seller => <p className="warning" key={seller}>Also allows {seller}, which ATLAS does not know.</p>)}
-          <p className="ap-muted">You still approve every payment, and can remove the limit at any time.</p>
+          <p className="ap-muted">You still approve every payment, and can remove the mandate at any time.</p>
           {failure && <p className="warning" role="alert">{problem || failure}</p>}
-          <div className="ap-actions"><button className="button quiet" type="button" disabled={working} onClick={onClose}>Cancel</button><button className="button" type="button" disabled={working} onClick={() => approveMandate(view)}>{working ? 'Approving…' : 'Approve limit'}</button></div>
+          <div className="ap-actions"><button className="button quiet" type="button" disabled={working} onClick={onClose}>Cancel</button><button className="button" type="button" disabled={working} onClick={() => approveMandate(view)}>{working ? 'Approving…' : 'Approve mandate'}</button></div>
         </>}
         {view.kind === 'mandate' && stage === 'done' && doneMandate && <div className="ap-done" role="status">
-          <h2>Limit set</h2>
+          <h2>Mandate set</h2>
           <p>ATLAS can spend up to {inr(doneMandate.max_total_paise)} until {date(doneMandate.expires_at)}.</p>
           <button className="button" type="button" onClick={onClose}>Done</button>
         </div>}
@@ -157,7 +157,7 @@ export default function AtlasPay({ view, payFrom, address, over, problem, wallet
             <div><span>From</span><b>{accountLabel(payFrom)}</b></div>
             {address && <div><span>Deliver to</span><b>{address.label}, {shortAddress(address)}</b></div>}
             <div><span>Your limit for one payment</span><b>{inr(mandate.max_per_transaction_paise)}</b></div>
-            <div><span>Left after this</span><b>{inr(Math.max(0, mandate.max_total_paise - mandate.amount_spent_paise - view.request.price_paise))}</b></div>
+            <div><span>Left in your mandate after this</span><b>{inr(Math.max(0, mandate.max_total_paise - mandate.amount_spent_paise - view.request.price_paise))}</b></div>
           </div>}
           {view.request.simulation_only && <p className="warning">{view.request.items ? 'These prices were' : 'This price was'} not checked at the store today.</p>}
           {failure && <p className="warning" role="alert">{problem || failure}</p>}

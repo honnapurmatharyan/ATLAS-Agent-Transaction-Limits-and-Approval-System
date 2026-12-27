@@ -29,7 +29,7 @@ function Bill({ purchase: p, from }: { purchase: Purchase; from: string }) {
       </tr>)}</tbody>
       <tfoot><tr><th colSpan={3}>Total</th><td>{inr(p.total_paise)}</td></tr></tfoot></table>
     {p.mandate_total_paise != null && <dl className="bill-facts bill-limit">
-      <div><dt>Your spending limit</dt><dd>{inr(p.mandate_total_paise)}</dd></div>
+      <div><dt>Your mandate</dt><dd>{inr(p.mandate_total_paise)}</dd></div>
       {p.mandate_left_paise != null && <div><dt>Left after this payment</dt><dd>{inr(p.mandate_left_paise)}</dd></div>}
     </dl>}
     <p className="stamp">Paid<small>demo money</small></p>

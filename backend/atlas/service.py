@@ -61,7 +61,7 @@ def held_price(candidate, inspection: ProductInspection | None = None) -> int | 
 
 
 def recent_spending(conn, bank_account_id: str | None, now: datetime) -> tuple[int, datetime | None]:
-    """What this account paid in the last 30 days, under any limit, and when the oldest of it stops counting."""
+    """What this account paid in the last 30 days, under any mandate, and when the oldest of it stops counting."""
     row = conn.execute("""SELECT COALESCE(SUM(y.amount_paise),0) AS spent,MIN(y.created_at) AS first FROM payments y
         JOIN mandates m ON m.mandate_id=y.mandate_id WHERE m.bank_account_id=? AND y.created_at>?""",
                        (bank_account_id, (now - CAP_WINDOW).isoformat())).fetchone()
@@ -99,7 +99,7 @@ def proposal_from_row(row) -> ReviewProposal:
     )
 
 
-# A proposal with everything about its limit that a decision needs, for this user only.
+# A proposal with everything about its mandate that a decision needs, for this user only.
 DECISION_SQL = """SELECT p.*,m.status AS mandate_status,m.max_total_paise,m.max_per_transaction_paise,m.amount_spent_paise,
     m.reserve_remaining_paise,m.released_paise,m.approved_sellers_json,m.expires_at,m.bank_account_id
     FROM proposals p JOIN mandates m ON m.mandate_id=p.mandate_id WHERE m.user_id=? AND """
@@ -125,7 +125,7 @@ class AtlasService:
             raise KeyError("Bank account not found")
         kind, cap = account["account_type"], account["limit_cap_paise"]
         if payload.max_total_paise > cap:
-            raise ValueError(f"The limit on a {kind} account can be at most ₹{cap // 100:,}.")
+            raise ValueError(f"A mandate on a {kind} account can be at most ₹{cap // 100:,}.")
         for seller in sellers:
             if seller == DEMO_SELLER:
                 continue
@@ -139,16 +139,16 @@ class AtlasService:
         with database() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._expire_due_mandates(conn)
-            # Anything raised below drops this transaction, so a limit that cannot be replaced stays as it was.
+            # Anything raised below drops this transaction, so a mandate that cannot be replaced stays as it was.
             old = conn.execute("SELECT * FROM mandates WHERE bank_account_id=? AND user_id=? AND status='active'",
                                (payload.bank_account_id, self.user_id)).fetchone()
             if old and old["mandate_id"] != payload.replaces_mandate_id:
-                raise ValueError("This bank account already has a spending limit. Remove it first.")
+                raise ValueError("This bank account already has a mandate. Remove it first.")
             spent, frees_at = recent_spending(conn, payload.bank_account_id, created)
             if payload.max_total_paise > cap - spent:
                 left = max(0, cap - spent)
                 raise ValueError(f"This {kind} account has spent {rupees(spent)} of its {rupees(cap)} for 30 days. "
-                                 + (f"Its limit can be at most {rupees(left)} now." if left else f"It can spend again from {frees_at.astimezone():%d %B}."))
+                                 + (f"Its mandate can be at most {rupees(left)} now." if left else f"It can spend again from {frees_at.astimezone():%d %B}."))
             if old:
                 self._end_mandate(conn, old)
             conn.execute(
@@ -212,7 +212,7 @@ class AtlasService:
         record(conn, self.user_id, f"Mandate of {rupees(row['max_total_paise'])} on {self._account_name(row['bank_account_id'])} ended. {rupees(reserve)} unspent.")
 
     def close_bank_account(self, bank_account_id: str) -> None:
-        """Remove the account's spending limit, so nothing can be paid from it any more. An account that paid in
+        """Remove the account's mandate, so nothing can be paid from it any more. An account that paid in
         the last 30 days stays, or adding it again would start its 30 days afresh."""
         with database() as conn:
             spent, frees_at = recent_spending(conn, bank_account_id, now_utc())
@@ -223,7 +223,7 @@ class AtlasService:
                 self.revoke_mandate(mandate.mandate_id)
 
     def _account_reasons(self, conn, mandate, cost: int) -> list[str]:
-        """The bank account must still exist, the limit must fit its type, and the account's last 30 days
+        """The bank account must still exist, the mandate must fit its type, and the account's last 30 days
         with this cost must stay within its cap. Checked again at every decision."""
         account = get_account(self.user_id, mandate["bank_account_id"])
         if account is None:
@@ -328,7 +328,7 @@ class AtlasService:
         return product
 
     def _policy_reasons(self, mandate, product: Product, intent: PurchaseIntent) -> list[str]:
-        """Why the limit does not allow this product, or nothing."""
+        """Why the mandate does not allow this product, or nothing."""
         status, reasons = check_proposal(
             product, intent, mandate["max_per_transaction_paise"], mandate["max_total_paise"] - mandate["amount_spent_paise"],
             mandate["reserve_remaining_paise"], json_load(mandate["approved_sellers_json"]))
@@ -467,7 +467,7 @@ class AtlasService:
         return transaction_id
 
     def _tell_paid(self, conn, mandate_id: str, purchase_id: str, paid_at: datetime, items: list[tuple[Product, int]], address: dict) -> None:
-        """One message with what is left of the limit, then the bill. The pretend delivery starts too."""
+        """One message with what is left of the mandate, then the bill. The pretend delivery starts too."""
         row = conn.execute("SELECT * FROM mandates WHERE mandate_id=?", (mandate_id,)).fetchone()
         paid, account = sum(product.price_paise * quantity for product, quantity in items), self._account_name(row["bank_account_id"])
         record_payment(conn, self.user_id, mandate=row["max_total_paise"], spent_before=row["amount_spent_paise"] - paid, paid=paid, account=account)

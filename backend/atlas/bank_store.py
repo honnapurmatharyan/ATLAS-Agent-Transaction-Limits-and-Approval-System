@@ -18,7 +18,7 @@ from .database import DATA_DIR
 BANK_DB_PATH = DATA_DIR / "atlas_bank.sqlite3"
 MAX_ACCOUNTS = 10
 
-# The most a spending limit on each type of account can be, and the demo money a new account starts with.
+# The most a mandate on each type of account can be, and the demo money a new account starts with.
 LIMIT_CAP_PAISE = {"savings": 1_000_000, "current": 5_000_000}
 OPENING_BALANCE_PAISE = {"savings": 2_000_000, "current": 10_000_000}
 

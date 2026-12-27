@@ -37,7 +37,7 @@ export default function About({ limit, account }: { limit: Limit | null; account
   return <article className="about">
     <header>
       <h1>About ATLAS</h1>
-      <p>ATLAS searches Indian stores and helps you choose. It can only spend within a limit you set, and you approve every payment yourself.</p>
+      <p>ATLAS stands for Agent Transaction Limits and Approval System. It searches Indian stores and helps you choose. It can only spend within a mandate you set, and you approve every payment yourself.</p>
       <a className="button" href="#/">Start shopping</a>
     </header>
 
@@ -53,7 +53,6 @@ export default function About({ limit, account }: { limit: Limit | null; account
       <div>
         <h2>What a mandate is</h2>
         <p>A mandate is permission you give in advance: who may charge you, up to how much, and until when. If you use UPI Autopay for a phone bill or a subscription, you have already given one.</p>
-        <p>In the shop, ATLAS calls it your <b>spending limit</b>. Payment systems and your Telegram messages call it a mandate.</p>
         <p>With Autopay, small payments can go through by themselves. In ATLAS you still approve each purchase.</p>
       </div>
       <figure className="letter">
@@ -85,7 +84,7 @@ export default function About({ limit, account }: { limit: Limit | null; account
     <section>
       <h2>What happens when you buy</h2>
       <ol className="steps">
-        <li><b>You set a spending limit.</b> You see the amounts, the account and the stores before you approve.</li>
+        <li><b>You set a mandate.</b> You see the amounts, the account and the stores before you approve.</li>
         <li><b>You find a product.</b> Browse a category, or tell the chat what you want, such as “black headphones under ₹2,000”.</li>
         <li><b>You choose where it goes.</b> Pick a saved address or add one.</li>
         <li><b>ATLAS makes a proposal.</b> No money moves yet.</li>
@@ -110,7 +109,7 @@ export default function About({ limit, account }: { limit: Limit | null; account
       <div className="columns">
         <p><b>Fake shops are dropped.</b> Every seller is marked trusted, unknown or blocked from its web address. Look-alikes such as amaz0n-deals.in are left out. Unknown shops come with a warning and need your clear permission.</p>
         <p><b>Prices cannot be made up.</b> ATLAS pays only the price it read itself. A different price is refused, and a product without a known price cannot be paid for at all.</p>
-        <p><b>The record cannot be quietly changed.</b> Each limit, block and payment is written to a log in which every entry is sealed to the one before it. Editing or deleting an old entry breaks the chain, and ATLAS can detect it.</p>
+        <p><b>The record cannot be quietly changed.</b> Each mandate, block and payment is written to a log in which every entry is sealed to the one before it. Editing or deleting an old entry breaks the chain, and ATLAS can detect it.</p>
       </div>
     </section>
 

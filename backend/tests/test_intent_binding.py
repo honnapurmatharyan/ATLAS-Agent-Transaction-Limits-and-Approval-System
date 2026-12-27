@@ -226,7 +226,7 @@ class IntentBindingTests(unittest.TestCase):
                                                          max_per_transaction_paise=rupees * 100, duration_days=30))
 
     def test_an_account_has_one_active_limit_at_a_time(self):
-        with self.assertRaisesRegex(ValueError, "already has a spending limit"):
+        with self.assertRaisesRegex(ValueError, "already has a mandate"):
             self.limit(1_000)
         self.service.revoke_mandate(self.mandate.mandate_id)
         self.assertEqual(self.limit(1_000).status, "active")

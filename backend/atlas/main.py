@@ -229,7 +229,7 @@ def add_bank_account(payload: BankAccountCreate, user_id: str = Depends(require_
 
 @app.delete("/api/bank-accounts/{account_id}")
 def remove_bank_account(account_id: str, background: BackgroundTasks, user_id: str = Depends(require_login)) -> dict[str, str]:
-    """Remove an account and its spending limit. Past payments stay in the ledger."""
+    """Remove an account and its mandate. Past payments stay in the ledger."""
     if get_account(user_id, account_id) is None:
         raise HTTPException(status_code=404, detail="Bank account not found")
     try:
@@ -589,7 +589,7 @@ def delete_address(address_id: str, user_id: str = Depends(require_login)) -> li
 
 @app.get("/api/messages", response_model=list[UserMessage])
 def list_messages(user_id: str = Depends(require_login)) -> list[dict]:
-    """What ATLAS told this user about their limits and payments, newest first."""
+    """What ATLAS told this user about their mandates and payments, newest first."""
     return messages.recent(user_id)
 
 

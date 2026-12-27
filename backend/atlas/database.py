@@ -287,7 +287,7 @@ def initialize_database() -> None:
         ):
             if column not in candidate_columns:
                 conn.execute(f"ALTER TABLE search_candidates ADD COLUMN {column} {ddl}")
-        # Each wallet and spending limit belongs to one user. Rows from before logins existed have no user
+        # Each wallet and mandate belongs to one user. Rows from before logins existed have no user
         # until the first person signs in and takes them over (payment_rail.open_wallet).
         for table in ("mandates", "wallet_accounts"):
             if "user_id" not in {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}:

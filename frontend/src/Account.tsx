@@ -165,7 +165,7 @@ function BankForm({ holder, onAdded, onCancel }: { holder: string; onAdded: () =
 
 export const accountLabel = (account: BankAccount) => `${account.bank_name} (${account.account_number.slice(-4)})`
 
-/** Which bank account to pay from. Each has its own demo money and spending limit. */
+/** Which bank account to pay from. Each has its own demo money and mandate. */
 export function PayFrom({ accounts, value, onChange }: { accounts: BankAccount[]; value: string; onChange: (id: string) => void }) {
   return <Select className="pay-from" label="Pay from" value={value} onChange={onChange} options={accounts.map(a => [a.account_id, `${accountLabel(a)}, ${a.account_type}`])} />
 }
@@ -217,11 +217,11 @@ export function ProfilePage({ me, reload, logOut, limit, addresses }: Account & 
       </div>
       <div className="chat-row">{name === null && <button className="link" type="button" onClick={() => setName(me.full_name)}>Change name</button>}<button className="link" type="button" onClick={logOut}>Log out</button></div>
     </div>
-    {limit && <><h2>Spending limit</h2>{limit}</>}
+    {limit && <><h2>Mandate</h2>{limit}</>}
     <h2>Bank accounts</h2>
     <p className="note">{PRETEND}</p>
     <ul className="bank-cards">{me.bank_accounts.map(a => <BankCard key={a.account_id} account={a} holder={me.full_name}
-      onRemove={me.bank_accounts.length > 1 ? () => window.confirm(`Remove ${accountLabel(a)}? Its demo money and spending limit go with it.`) && run(async () => { await send('DELETE', `/bank-accounts/${a.account_id}`); await reload() }) : undefined} />)}</ul>
+      onRemove={me.bank_accounts.length > 1 ? () => window.confirm(`Remove ${accountLabel(a)}? Its demo money and mandate go with it.`) && run(async () => { await send('DELETE', `/bank-accounts/${a.account_id}`); await reload() }) : undefined} />)}</ul>
     {error && <p className="warning" role="alert">{error}</p>}
     {adding ? <BankForm holder={me.full_name} onAdded={async () => { await reload(); setAdding(false) }} onCancel={() => setAdding(false)} />
       : <button className="button quiet" type="button" onClick={() => setAdding(true)}>Add a bank account</button>}

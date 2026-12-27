@@ -1,4 +1,4 @@
-"""What ATLAS tells a user about their spending limit and payments, and the bill for each payment.
+"""What ATLAS tells a user about their mandate and payments, and the bill for each payment.
 
 They go to the owner's Telegram once it is connected (telegram.py) and are always listed in ATLAS.
 

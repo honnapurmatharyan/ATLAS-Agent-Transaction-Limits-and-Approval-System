@@ -44,7 +44,7 @@ const CATEGORY_OPTIONS: [string, string][] = [
   ['phone', 'Phone'], ['laptop', 'Laptop'], ['tablet', 'Tablet'], ['mouse', 'Mouse'], ['keyboard', 'Keyboard'],
   ['monitor', 'Monitor'], ['speaker', 'Speaker'], ['power bank', 'Power bank'], ['other', 'Something else'],
 ]
-// The stores ATLAS browses (backend/atlas/browse.py). A limit set on the profile page covers them; one set while buying covers only the store needed.
+// The stores ATLAS browses (backend/atlas/browse.py). A mandate set on the profile page covers them; one set while buying covers only the store needed.
 const STORE_HOSTS = ['flipkart.com', 'reliancedigital.in', 'jiomart.com', 'tatacliq.com', 'amazon.in', 'myntra.com', 'ajio.com', 'gonoise.com'].flatMap(host => [`www.${host}`, host])
 const NO_NEED: Need = { request: '', category: 'other', features: [], budget_rupees: MOST_RUPEES }
 const inr = (paise: number) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 }).format(paise / 100)
@@ -189,7 +189,7 @@ export default function App({ account }: { account: Account }) {
     finally { setBusy(false) }
   }
 
-  // "Buy now": a saved product becomes a short-lived candidate and goes straight to the limit and payment steps.
+  // "Buy now": a saved product becomes a short-lived candidate and goes straight to the mandate and payment steps.
   const buyNow: AddToCart = async (category, item, extras) => setAddressing({ then: async () => {
     try {
       const response = await fetch(`${API}/browse/${encodeURIComponent(category)}/${item.item_id}/choose`, { method: 'POST' })
@@ -199,14 +199,14 @@ export default function App({ account }: { account: Account }) {
     } catch { setPayView({ kind: 'message', text: 'ATLAS is not running. Start it, then try again.' }) }
   } })
 
-  // ---- Spending limit (a mandate). Requested here, approved by the user in ATLAS Pay.
+  // ---- The mandate. Requested here, approved by the user in ATLAS Pay.
   function requestLimit(totalPaise: number, onePaymentPaise: number) {
     pending.current = null
     askForLimit({ total: totalPaise, each: onePaymentPaise })
   }
 
   // The user sees, may change, and approves this in ATLAS Pay. While buying it offers only what the purchase needs:
-  // its price and its store. A limit it replaces keeps its stores and its last day, and ends only when the new one starts.
+  // its price and its store. A mandate it replaces keeps its stores and its last day, and ends only when the new one starts.
   function askForLimit({ total, each, least = 100, items, replaces, why, bank = payFrom }: { total: number; each: number; least?: number; items?: { url: string; seller_trust?: string }[]; replaces?: Mandate; why?: string; bank?: BankAccount }) {
     const stores = items?.map(i => hostOf(i.url)) ?? STORE_HOSTS, unknown = (items ?? []).filter(i => i.seller_trust === 'unknown').map(i => hostOf(i.url))
     const approved = [...new Set([...(replaces?.approved_sellers ?? []), ...stores])], most = standing(bank).room
@@ -249,7 +249,7 @@ export default function App({ account }: { account: Account }) {
     setBusy(true); setError('')
     try {
       const response = await fetch(`${API}/mandates/${active.mandate_id}/revoke`, { method: 'POST' })
-      const data = await response.json(); if (!response.ok) throw new Error(data.detail ?? 'The limit could not be removed.')
+      const data = await response.json(); if (!response.ok) throw new Error(data.detail ?? 'The mandate could not be removed.')
       setProposal(null); setOrder(null); setResult(null)
       await Promise.all([refreshLimits(), refreshWallet()]); setHappened(n => n + 1)
     } catch (e) { setError((e as Error).message) }
@@ -260,7 +260,7 @@ export default function App({ account }: { account: Account }) {
   // Paying without looking at the store first is only for trusted sellers and strong matches that show a price in rupees.
   const canQuickBuy = (item: SearchCandidate) => item.one_product !== false && item.seller_trust !== 'unknown' && item.category_match && item.rank_score >= 80 && Boolean(item.indicative_price_paise)
 
-  /** Limit first if there is none or it does not cover the store, then the payment. Nothing is paid without the user pressing Pay. */
+  /** Mandate first if there is none or it does not cover the store, then the payment. Nothing is paid without the user pressing Pay. */
   async function buy(buying: Buying, limit: Mandate | null = active, bank: BankAccount = payFrom) {
     pending.current = buying
     const items = buying === 'cart' ? (cart?.items ?? []).flatMap(i => i.url ? [{ url: i.url }] : []) : [buying.item]
@@ -269,7 +269,7 @@ export default function App({ account }: { account: Account }) {
     const over = !limit || uncovered ? tooMuch(bank, cost) : undefined
     if (over) setPayView({ kind: 'message', title: 'More than this account can spend', ...over })
     else if (!limit) askForLimit({ total: roundUp(cost), each: roundUp(cost), least: cost, items, bank, why: 'This covers what you are buying. You can change the amounts.' })
-    else if (uncovered) askForLimit({ total: Math.max(limit.reserve_remaining_paise, cost), each: Math.max(limit.max_per_transaction_paise, cost), least: cost, items, replaces: limit, bank, why: `Your limit does not cover ${hostOf(uncovered.url).replace(/^www\./, '')} yet. This one replaces it and adds the store.` })
+    else if (uncovered) askForLimit({ total: Math.max(limit.reserve_remaining_paise, cost), each: Math.max(limit.max_per_transaction_paise, cost), least: cost, items, replaces: limit, bank, why: `Your mandate does not cover ${hostOf(uncovered.url).replace(/^www\./, '')} yet. This one replaces it and adds the store.` })
      else if (buying === 'cart') await proposeCart(limit)
     else await propose(buying, limit)
   }
@@ -306,7 +306,7 @@ export default function App({ account }: { account: Account }) {
     } finally { setBusy(false) }
   }
 
-  // Offered only when the limit is the sole reason for the block, and the account can fund a larger one.
+  // Offered only when the mandate is the sole reason for the block, and the account can fund a larger one.
   const blocked = order?.policy_status === 'blocked' ? { cost: order.total_paise, codes: [...order.reason_codes, ...order.items.flatMap(i => i.reason_codes)].filter(code => code !== 'ORDER_BLOCKED') }
     : proposal?.policy_status === 'blocked' ? { cost: proposal.product.price_paise, codes: proposal.reason_codes } : null
   function raiseLimit() {
@@ -315,7 +315,7 @@ export default function App({ account }: { account: Account }) {
     const { cost } = blocked
     const onlyLimit = blocked.codes.every(code => ['OVER_PER_TRANSACTION_LIMIT', 'OVER_REMAINING_MANDATE', 'OVER_REMAINING_RESERVE'].includes(code))
     if (!onlyLimit || cost > standing(payFrom).room) return undefined
-    return { label: 'Raise the limit', run: () => askForLimit({ total: Math.max(active.reserve_remaining_paise, roundUp(cost)), each: Math.max(active.max_per_transaction_paise, cost), least: cost, items: buying === 'cart' ? [] : [buying.item], replaces: active, why: 'This replaces your current limit and ends on the same day.' }) }
+    return { label: 'Set a larger mandate', run: () => askForLimit({ total: Math.max(active.reserve_remaining_paise, roundUp(cost)), each: Math.max(active.max_per_transaction_paise, cost), least: cost, items: buying === 'cart' ? [] : [buying.item], replaces: active, why: 'This replaces your current mandate and ends on the same day.' }) }
   }
   const over = blocked ? tooMuch(payFrom, blocked.cost) : undefined
 

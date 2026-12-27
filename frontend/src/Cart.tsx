@@ -56,8 +56,8 @@ export default function Cart({ cart, payFrom, left, busy, error, onQuantity, onP
       <aside className="slab">
         <p>{cart.count} item{cart.count === 1 ? '' : 's'}</p>
         <p className="total">{inr(shown)}</p>
-        {left !== null && <div className={over ? 'tube over' : 'tube'} role="img" aria-label={`${inr(total)} of the ${inr(left)} left in your limit`}><span className="tube-gold" style={{ width: `${left ? Math.min(100, total / left * 100) : 100}%` }} /></div>}
-        <p className={over ? 'warning' : 'note'}>{left === null ? 'You approve a spending limit first.' : over ? `${inr(over)} more than the ${inr(left)} left in your limit.` : `${inr(left - total)} of your limit is left after this.`}</p>
+        {left !== null && <div className={over ? 'tube over' : 'tube'} role="img" aria-label={`${inr(total)} of the ${inr(left)} left in your mandate`}><span className="tube-gold" style={{ width: `${left ? Math.min(100, total / left * 100) : 100}%` }} /></div>}
+        <p className={over ? 'warning' : 'note'}>{left === null ? 'You approve a mandate first, your permission to spend up to a set amount.' : over ? `${inr(over)} more than the ${inr(left)} left in your mandate.` : `${inr(left - total)} of your mandate is left after this.`}</p>
         {payFrom}
         <button className="button" type="button" disabled={busy || gone} onClick={onPay}>{busy ? 'One moment…' : 'Continue to payment'}</button>
         {error && <p className="warning" role="alert">{error}</p>}

@@ -12,7 +12,7 @@ AI assistants are starting to shop for people. An assistant can misread a reques
 
 ## What a mandate is
 
-A mandate is a permission you give once, with limits. The agent can work inside it but cannot change it. On the ATLAS website it is called a **spending limit**. They are the same thing.
+A mandate is a permission you give once, with limits. The agent can work inside it but cannot change it. If you have used UPI Autopay for a subscription, you have already given one.
 
 | A mandate sets | Example |
 | --- | --- |
@@ -47,9 +47,9 @@ flowchart TB
 
 | Approve a payment | Blocked by the rules |
 | --- | --- |
-| ![Confirming a payment](docs/images/approve.jpg) | ![A purchase over the limit is blocked](docs/images/blocked.jpg) |
-| **Your mandate (spending limit)** | **Follow the order** |
-| ![Spending limit page](docs/images/limit.jpg) | ![Simulated delivery](docs/images/track.jpg) |
+| ![Confirming a payment](docs/images/approve.jpg) | ![A purchase over the mandate is blocked](docs/images/blocked.jpg) |
+| **Your mandate** | **Follow the order** |
+| ![Mandate page](docs/images/mandate.jpg) | ![Simulated delivery](docs/images/track.jpg) |
 
 - **Mandates you control.** Set, replace or cancel one at any time. Each bank account has one active mandate.
 - **A cap above the mandate.** A demo savings account can spend at most ₹10,000 in any 30 days and a current account ₹50,000, whatever mandates it had.

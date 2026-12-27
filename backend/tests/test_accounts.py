@@ -494,7 +494,7 @@ class AccountTests(unittest.TestCase):
         client = self.login(ASHA)
         savings, current = self.account(client), self.account(client, "current")
         refused = self.limit(client, savings, 10_001)
-        self.assertEqual((refused.status_code, refused.json()["detail"]), (409, "The limit on a savings account can be at most ₹10,000."))
+        self.assertEqual((refused.status_code, refused.json()["detail"]), (409, "A mandate on a savings account can be at most ₹10,000."))
         self.assertEqual(self.limit(client, savings, 10_000).status_code, 200)
         self.assertEqual(self.limit(client, savings, 1).status_code, 409)  # not a second one on top
         self.assertEqual(self.limit(client, current, 50_001).status_code, 422)

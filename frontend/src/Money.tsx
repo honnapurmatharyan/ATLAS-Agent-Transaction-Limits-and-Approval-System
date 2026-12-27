@@ -13,8 +13,8 @@ type Props = { holder: string; accounts: BankAccount[]; payFrom: BankAccount; on
 const when = (value: string) => new Date(value).toLocaleString('en-IN', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })
 
 function describe(e: Entry): { text: string; sign: string; out?: boolean } {
-  if (e.reserved_delta_paise > 0) return { text: 'Held for your spending limit', sign: '' }
-  if (e.reserved_delta_paise < 0 && e.balance_delta_paise === 0) return { text: 'Freed from your spending limit', sign: '' }
+  if (e.reserved_delta_paise > 0) return { text: 'Held for your mandate', sign: '' }
+  if (e.reserved_delta_paise < 0 && e.balance_delta_paise === 0) return { text: 'Freed from your mandate', sign: '' }
   if (e.balance_delta_paise < 0) return { text: 'Paid', sign: '−', out: true }
   return { text: e.entry_type === 'SIMULATED_INITIAL_CREDIT' ? 'Demo money added' : 'Received', sign: '+' }
 }
@@ -54,11 +54,11 @@ export default function Money({ holder, accounts, payFrom, onPayFrom, wallet, le
       <div className="vault">
         <p className="vault-when" role="status">{state ? `After this, on ${when(state.entry.created_at)}` : `In ${accountLabel(payFrom)} now`}</p>
         <p className="vault-amount">{inr(shown)}</p>
-        <div className="tube" role="img" aria-label={`${inr(balance - held)} free to use, ${inr(held)} held for your spending limit`}>
+        <div className="tube" role="img" aria-label={`${inr(balance - held)} free to use, ${inr(held)} held for your mandate`}>
           <span className="tube-gold" style={{ width: `${(balance - held) / most * 100}%` }} />{held > 0 && <span className="tube-wine" style={{ width: `${held / most * 100}%` }} />}
         </div>
-        <dl className="vault-parts"><div><dt><i className="dot-gold" />Free to use</dt><dd>{inr(balance - held)}</dd></div><div><dt><i className="dot-wine" />Held for your spending limit</dt><dd>{inr(held)}</dd></div></dl>
-        <a className="button quiet" href="#/profile">{held ? 'See your spending limit' : 'Set a spending limit'}</a>
+        <dl className="vault-parts"><div><dt><i className="dot-gold" />Free to use</dt><dd>{inr(balance - held)}</dd></div><div><dt><i className="dot-wine" />Held for your mandate</dt><dd>{inr(held)}</dd></div></dl>
+        <a className="button quiet" href="#/profile">{held ? 'See your mandate' : 'Set a mandate'}</a>
       </div>
     </div>
     <h2>Activity</h2>
