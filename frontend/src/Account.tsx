@@ -60,6 +60,7 @@ export default function Gate() {
 
   async function logOut() {
     await fetch(`${API}/auth/logout`, { method: 'POST' }).catch(() => undefined)
+    localStorage.removeItem('atlas-pay-from') // the only thing ATLAS keeps in the browser besides the login cookie
     window.location.hash = '#/'
     await reload()
   }

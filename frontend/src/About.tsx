@@ -121,6 +121,7 @@ export default function About({ limit, account }: { limit: Limit | null; account
         <div><h3>Pretend</h3><ul><li>All the money. Every rupee in ATLAS is demo money</li><li>The bank accounts. The bank names are real, but the accounts are made up and linked to no bank</li><li>The payment. ATLAS is not connected to UPI</li><li>The order and its delivery. Nothing is bought or shipped</li></ul></div>
       </div>
       <p>Never type a real account number, card or UPI PIN into ATLAS. It is only for demonstration on this computer.</p>
+      <p>ATLAS sets one cookie, which keeps you logged in for 7 days or until you log out. It has no ads or tracking.</p>
     </section>
   </article>
 }

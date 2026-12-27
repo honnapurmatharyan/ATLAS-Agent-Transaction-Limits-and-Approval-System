@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from atlas import bank_store, database, messages, profile_store, telegram, tracking
 from atlas.banks import BANK_NAMES
+from atlas.cart_capture import extension_origin
 from atlas.main import PUBLIC_PATHS, app
 
 ASHA = {"full_name": "Asha Rao", "phone": "9000000001"}
@@ -23,6 +24,11 @@ DEMO_PURCHASE = {"request": "Find a black backpack with laptop compartment",
 REAL_CALL = telegram.call
 OWNER = 4242  # the owner's Telegram chat, connected before each test
 ADDRESS = {"full_name": "Asha Rao", "phone": "9000000001", "line1": "14 Lake View", "city": "Pune", "state": "Maharashtra", "pincode": "411001"}
+
+
+def browser(**options) -> TestClient:
+    """https, because the test client, unlike a browser, does not send a Secure cookie to this computer without it."""
+    return TestClient(app, base_url="https://testserver", **options)
 
 
 @unittest.skipUnless(os.name == "nt", "DPAPI is Windows-specific")
@@ -47,7 +53,7 @@ class AccountTests(unittest.TestCase):
         profile_store.set_owner_chat(OWNER)
 
     def login(self, who):
-        client = TestClient(app)
+        client = browser()
         response = self.enter(client, self.code(client, who))
         self.assertEqual(response.status_code, 200, response.text)
         return client
@@ -117,7 +123,7 @@ class AccountTests(unittest.TestCase):
         return {w["bank_account_id"]: w["balance_paise"] for w in client.get("/api/wallet").json()}
 
     def test_every_other_endpoint_needs_a_login(self):
-        client, checked = TestClient(app), 0
+        client, checked = browser(), 0
         for path, methods in app.openapi()["paths"].items():
             if path in PUBLIC_PATHS:
                 continue
@@ -129,7 +135,7 @@ class AccountTests(unittest.TestCase):
         self.assertGreater(checked, 20)
 
     def test_made_up_or_expired_or_ended_sessions_are_refused(self):
-        client = TestClient(app, cookies={"atlas_session": "made-up"})
+        client = browser(cookies={"atlas_session": "made-up"})
         self.assertEqual(client.get("/api/me").status_code, 401)
         client = self.login(ASHA)
         token = client.cookies["atlas_session"]
@@ -139,42 +145,73 @@ class AccountTests(unittest.TestCase):
         client = self.login(ASHA)
         token = client.cookies["atlas_session"]
         client.post("/api/auth/logout")
-        self.assertEqual(TestClient(app, cookies={"atlas_session": token}).get("/api/me").status_code, 401)
+        self.assertEqual(browser(cookies={"atlas_session": token}).get("/api/me").status_code, 401)
 
     def test_session_cookie_is_hidden_from_page_scripts(self):
-        client = TestClient(app)
+        client = browser()
         cookie = self.enter(client, self.code(client)).headers["set-cookie"].lower()
         self.assertIn("httponly", cookie)
         self.assertIn("samesite=strict", cookie)
+        self.assertIn("; secure", cookie)
+        self.assertIn("max-age=604800", cookie)
+        ended = client.post("/api/auth/logout").headers["set-cookie"].lower()
+        self.assertIn("max-age=0", ended)
+        self.assertIn("; secure", ended)
+
+    def test_logging_in_again_ends_this_browsers_earlier_login(self):
+        client = self.login(ASHA)
+        old = client.cookies["atlas_session"]
+        self.later(minutes=1)
+        self.assertEqual(self.enter(client, self.code(client)).status_code, 200)
+        self.assertEqual(browser(cookies={"atlas_session": old}).get("/api/me").status_code, 401)
+        self.assertEqual(client.get("/api/me").status_code, 200)
+
+    def test_another_page_cannot_make_changes_with_the_login(self):
+        client, name = self.login(ASHA), {"full_name": "Changed"}
+        for headers in ({"Origin": "https://evil.example"}, {"Origin": "http://localhost:3000"}, {"Origin": "http://127.0.0.1:8001"}, {"Origin": "null"},
+                        {"Origin": extension_origin()}, {"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}):
+            with self.subTest(headers=headers):
+                self.assertEqual(client.put("/api/me", json=name, headers=headers).status_code, 403)
+                self.assertEqual(client.post("/api/auth/logout", headers=headers).status_code, 403)
+        self.assertEqual(client.get("/api/me").json()["full_name"], "Asha Rao")
+        for headers in ({"Origin": "http://127.0.0.1:8000"}, {"Origin": "http://localhost:5173"}, {"Origin": "https://testserver"}, {}):
+            with self.subTest(headers=headers):
+                self.assertEqual(client.put("/api/me", json={"full_name": "Asha Rao"}, headers=headers).status_code, 200)
+
+    def test_answers_cannot_be_framed_or_cached(self):
+        for answer in (browser().get("/api/me"), browser().get("/api/health"), browser().post("/api/auth/logout", headers={"Origin": "null"})):
+            self.assertIn("frame-ancestors 'none'", answer.headers["content-security-policy"])
+            self.assertNotIn("unsafe", answer.headers["content-security-policy"])
+            self.assertEqual((answer.headers["x-frame-options"], answer.headers["cache-control"]), ("DENY", "no-store"))
 
     def test_same_phone_opens_the_same_profile_and_another_name_is_refused(self):
         self.login(ASHA).post("/api/bank-accounts", json=ACCOUNT)
         again = self.login({"full_name": " asha  RAO ", "phone": "+91 90000 00001"}).get("/api/me").json()
         self.assertEqual((again["full_name"], again["phone"], len(again["bank_accounts"])), ("Asha Rao", "9000000001", 1))
-        refused = TestClient(app).post("/api/auth/code", json={**ASHA, "full_name": "Someone Else"})
+        refused = browser().post("/api/auth/code", json={**ASHA, "full_name": "Someone Else"})
         self.assertEqual(refused.status_code, 403)
         self.assertNotIn("atlas_session", refused.cookies)
 
     def test_renaming_changes_the_name_used_to_sign_in(self):
         self.assertEqual(self.login(ASHA).put("/api/me", json={"full_name": "Asha R"}).json()["full_name"], "Asha R")
-        self.assertEqual(TestClient(app).post("/api/auth/code", json=ASHA).status_code, 403)
+        self.assertEqual(browser().post("/api/auth/code", json=ASHA).status_code, 403)
         self.login({**ASHA, "full_name": "Asha R"})
 
     def test_bad_names_and_phone_numbers_are_refused(self):
         for change in ({"phone": "12345"}, {"phone": "1234567890"}, {"phone": "90000000011"}, {"full_name": " "}, {"full_name": "4111 1111"}):
             with self.subTest(change=change):
-                self.assertEqual(TestClient(app).post("/api/auth/code", json={**ASHA, **change}).status_code, 422)
+                self.assertEqual(browser().post("/api/auth/code", json={**ASHA, **change}).status_code, 422)
 
     def test_a_code_works_once_and_only_for_the_browser_that_asked(self):
-        client = TestClient(app)
+        client = browser()
         sent = self.code(client)
         self.assertEqual(self.enter(client, {**sent, "challenge": "made-up"}).status_code, 403)
         self.assertEqual(client.get("/api/me").status_code, 401)
         self.assertEqual(self.enter(client, sent).status_code, 200)
-        self.assertEqual(self.enter(TestClient(app), sent).status_code, 403)
+        self.assertEqual(self.enter(browser(), sent).status_code, 403)
 
     def test_a_code_ends_after_five_wrong_tries_five_minutes_or_a_newer_code(self):
-        client = TestClient(app)
+        client = browser()
         sent = self.code(client)
         wrong = "000000" if "000000" != sent["code"] else "111111"
         answers = [self.enter(client, sent, wrong) for _ in range(5)]
@@ -192,7 +229,7 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0], 0)
 
     def test_codes_cannot_be_asked_for_too_often(self):
-        client = TestClient(app)
+        client = browser()
         self.code(client)
         self.assertEqual(client.post("/api/auth/code", json=ASHA).status_code, 429)
         self.code(client, RAVI)
@@ -206,14 +243,14 @@ class AccountTests(unittest.TestCase):
 
     def test_many_different_numbers_cannot_flood_the_owner(self):
         for n in range(profile_store.CODES_FOR_ALL_NUMBERS):
-            self.code(TestClient(app), {"full_name": "Some One", "phone": f"90000001{n:02d}"})
-        refused = TestClient(app).post("/api/auth/code", json={"full_name": "Some One", "phone": "9000000199"})
+            self.code(browser(), {"full_name": "Some One", "phone": f"90000001{n:02d}"})
+        refused = browser().post("/api/auth/code", json={"full_name": "Some One", "phone": "9000000199"})
         self.assertEqual((refused.status_code, len(self.sent)), (429, profile_store.CODES_FOR_ALL_NUMBERS))
         self.later(minutes=15)
-        self.code(TestClient(app), ASHA)
+        self.code(browser(), ASHA)
 
     def test_only_this_computers_names_are_answered_and_the_api_is_not_described(self):
-        client = TestClient(app)
+        client = browser()
         self.assertEqual(client.get("/api/health", headers={"Host": "evil.example"}).status_code, 400)
         for host in ("localhost:8000", "127.0.0.1:8000"):
             self.assertEqual(client.get("/api/health", headers={"Host": host}).status_code, 200)
@@ -221,8 +258,8 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(client.get(path).status_code, 404)
 
     def test_every_code_goes_to_the_owner_and_nobody_else_can_become_the_owner(self):
-        self.code(TestClient(app))
-        self.code(TestClient(app), RAVI)
+        self.code(browser())
+        self.code(browser(), RAVI)
         self.assertIn("ending 0002", self.sent[-1][1])
         self.later(seconds=31)
         first = self.login(ASHA)
@@ -249,12 +286,12 @@ class AccountTests(unittest.TestCase):
         self.assertFalse(status.json()["linked"])  # writing to the bot is not enough
         self.assertEqual(self.sent, [])
         person = {"person_id": status.json()["people"][1]["person_id"]}
-        self.assertEqual(TestClient(app).post("/api/telegram/connect", json=person).status_code, 401)
+        self.assertEqual(browser().post("/api/telegram/connect", json=person).status_code, 401)
         self.assertEqual(client.post("/api/telegram/connect", json={"person_id": "made-up"}).status_code, 409)
         self.assertTrue(client.post("/api/telegram/connect", json=person).json()["linked"])
         self.assertEqual({chat for chat, _ in self.sent}, {77})
         self.later(minutes=1)
-        TestClient(app).post("/api/auth/code", json=ASHA)
+        browser().post("/api/auth/code", json=ASHA)
         self.assertEqual(self.sent[-1][0], 77)
 
     def test_the_bot_answers_what_to_do_next_and_later_only_the_owner(self):
@@ -282,7 +319,7 @@ class AccountTests(unittest.TestCase):
 
     def test_without_a_connected_chat_no_code_is_shown_or_sent(self):
         profile_store.forget_owner_chat()
-        client = TestClient(app)
+        client = browser()
         answer = client.post("/api/auth/code", json=ASHA)
         self.assertEqual((answer.json()["step"], self.sent), ("connect", []))
         code = profile_store.code_for_owner(ASHA["phone"])
@@ -293,7 +330,7 @@ class AccountTests(unittest.TestCase):
         self.login(ASHA)
         self.later(minutes=1)
         self.telegram_error = telegram.TelegramError("down", unsent=True)
-        client = TestClient(app)
+        client = browser()
         answer = client.post("/api/auth/code", json=ASHA)
         self.assertEqual(answer.json()["step"], "failed")
         code = profile_store.code_for_owner(ASHA["phone"])  # the script on this laptop still works
@@ -302,7 +339,7 @@ class AccountTests(unittest.TestCase):
         self.assertIsNone(profile_store.code_for_owner(ASHA["phone"]))
 
         telegram.ENV_PATH.write_text("")
-        self.assertEqual(TestClient(app).post("/api/auth/code", json=RAVI).json()["step"], "failed")
+        self.assertEqual(browser().post("/api/auth/code", json=RAVI).json()["step"], "failed")
 
     def test_messages_stay_in_atlas_when_disconnected(self):
         client = self.login(ASHA)

@@ -80,10 +80,10 @@ def user_service(user_id: str = Depends(require_login)) -> AtlasService:
 app = FastAPI(title="ATLAS", description="Agent payment security testbed", version="0.5.0", lifespan=lifespan,
               docs_url=None, redoc_url=None, openapi_url=None,  # nothing about the API is shown without a login
               dependencies=[Depends(require_login)])
+ATLAS_PAGES = ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8000", "http://127.0.0.1:8000"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8000",
-                   "http://127.0.0.1:8000", extension_origin()],
+    allow_origins=[*ATLAS_PAGES, extension_origin()],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["*"],
@@ -92,6 +92,40 @@ app.add_middleware(
 
 # A web page elsewhere can point its own name at this computer; only these names are answered.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"])  # testserver: the tests
+
+# What the interface may load: its own files, Google's fonts, and product photos from the stores in browse._IMAGE_URL.
+CONTENT_POLICY = "; ".join((
+    "default-src 'self'", "style-src 'self' https://fonts.googleapis.com", "font-src https://fonts.gstatic.com",
+    "img-src 'self' data: https://*.flixcart.com https://m.media-amazon.com https://img.tatacliq.com https://cdn.jiostore.online"
+    " https://cdn1.jiomartjcp.com https://assets.ajio.com https://assets-jiocdn.ajio.com https://images.meesho.com https://www.gonoise.com",
+    "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'"))
+
+
+def from_atlas(request: Request) -> bool:
+    """Whether a change was asked for by ATLAS's own page. SameSite cookies are not enough for this: browsers
+    ignore the port, so a page of any other program on this computer would be sent the login cookie too."""
+    origin = request.headers.get("origin")
+    if origin is None:  # browsers name the origin of every change; programs without one hold no login cookie
+        return request.headers.get("sec-fetch-site", "same-origin") in ("same-origin", "none")
+    if origin == extension_origin():
+        return request.url.path == "/api/cart/capture"
+    return origin in ATLAS_PAGES or origin == f"{request.url.scheme}://{request.headers.get('host')}"
+
+
+@app.middleware("http")
+async def protect_browser(request: Request, call_next) -> Response:
+    api = request.url.path.startswith("/api/")
+    if api and request.method not in ("GET", "HEAD", "OPTIONS") and not from_atlas(request):
+        response: Response = JSONResponse(status_code=403, content={"detail": "This request did not come from ATLAS."})
+    else:
+        response = await call_next(request)
+    response.headers["Content-Security-Policy"] = CONTENT_POLICY
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "same-origin"
+    if api:
+        response.headers["Cache-Control"] = "no-store"  # personal data stays out of the browser's cache
+    return response
 
 
 @app.get("/api/health")
@@ -138,7 +172,7 @@ def request_login_code(payload: SignIn) -> dict:
 
 
 @app.post("/api/auth/login", response_model=Me)
-def login(payload: CodeEntry, response: Response) -> dict:
+def login(payload: CodeEntry, request: Request, response: Response) -> dict:
     """Step 2: the code opens the profile for that phone number, or starts one."""
     try:
         user_id, created = use_code(payload.challenge, payload.code)
@@ -150,15 +184,17 @@ def login(payload: CodeEntry, response: Response) -> dict:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     open_wallets(user_id, list_accounts(user_id))
     _account_event("profile_created" if created else "signed_in", user_id, "allowed")
+    end_session(request.cookies.get(SESSION_COOKIE))  # this browser's earlier login, if any
+    # Browsers accept a Secure cookie without HTTPS only from this computer itself, which is the only place ATLAS runs.
     response.set_cookie(SESSION_COOKIE, start_session(user_id), max_age=int(SESSION_LIFETIME.total_seconds()),
-                        httponly=True, samesite="strict")
+                        httponly=True, samesite="strict", secure=True)
     return _me(user_id)
 
 
 @app.post("/api/auth/logout")
 def logout(request: Request, response: Response) -> dict[str, str]:
     end_session(request.cookies.get(SESSION_COOKIE))
-    response.delete_cookie(SESSION_COOKIE, httponly=True, samesite="strict")
+    response.delete_cookie(SESSION_COOKIE, httponly=True, samesite="strict", secure=True)
     return {"status": "signed_out"}
 
 

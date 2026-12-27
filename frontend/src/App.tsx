@@ -157,6 +157,7 @@ export default function App({ account }: { account: Account }) {
     async function checkCapture() {
       try {
         const response = await fetch(`${API}/cart/latest?category=${encodeURIComponent(need.category)}`)
+        if (response.status === 401) account.reload() // the login ended: back to the login page
         if (!response.ok || stopped) return
         const capture: SearchCandidate | null = (await response.json()).capture
         if (!capture || capture.candidate_id === handledCapture.current) return
