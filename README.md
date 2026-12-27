@@ -1,6 +1,6 @@
 # ATLAS: Agent Transaction Limits and Approval System
 
-**An AI shopping agent that can find products but can never spend on its own.** You set a spending limit, fixed rules check every purchase against it, and nothing is paid until you approve.
+**Mandate-based payments for AI agents.** You give a shopping agent a mandate: your standing permission for how much it may spend, at which stores and until when. ATLAS checks every purchase against that mandate, and nothing is paid until you approve it.
 
 ATLAS is a student research project about giving AI agents safe access to payments, modelled on UPI mandates. The products are real. All the money is simulated.
 
@@ -8,34 +8,55 @@ ATLAS is a student research project about giving AI agents safe access to paymen
 
 ## Why it exists
 
-AI assistants are starting to shop for people. An assistant can misread a request, pick the wrong product or be fooled by a fake shop, so it should not hold the keys to a bank account. ATLAS keeps two jobs apart: the agent **proposes** a purchase, and a separate set of rules that no AI can change **decides** whether it may reach you.
+AI assistants are starting to shop for people. An assistant can misread a request, pick the wrong product or be fooled by a fake shop, so it should not hold the keys to a bank account. ATLAS puts a mandate between the two: the agent **proposes** a purchase, and fixed rules that no AI can change **decide** whether the mandate allows it.
+
+## What a mandate is
+
+A mandate is a permission you give once, with limits. The agent can work inside it but cannot change it. On the ATLAS website it is called a **spending limit**. They are the same thing.
+
+| A mandate sets | Example |
+| --- | --- |
+| The bank account it pays from | A demo savings account |
+| The most it can spend in total | ₹10,000 |
+| The most for one payment | ₹3,000 |
+| The stores it covers | Amazon.in and Flipkart |
+| The day it ends | 30 days from now |
+
+When you approve a mandate, ATLAS sets that amount of demo money aside in the account. You can cancel the mandate at any time, and the unspent money is released. A cancelled or expired mandate cannot pay for anything.
+
+What to buy comes from each request, not from the mandate. The product type, the features you asked for and your budget are checked together with it.
+
+### Checked twice
 
 ```mermaid
 flowchart TB
-    A[You ask for a product] --> B[Agent finds and suggests]
-    B --> C[Proposal, no money moves]
-    C --> D{Rules check it}
-    D -- fails --> E[Blocked, with the reason]
-    D -- passes --> F[You approve or decline]
-    F -- approve --> G{Rules check it again}
-    G -- fails --> E
-    G -- passes --> H[Paid once, in demo money]
+    M[You approve a mandate] --> A[You ask for a product]
+    A --> B[Agent proposes a purchase]
+    B --> D{Check 1: does the mandate allow it?}
+    D -- no --> E[Blocked, with the reason]
+    D -- yes --> F[You approve or decline]
+    F -- approve --> G{Check 2: does it still allow it?}
+    G -- no --> E
+    G -- yes --> H[Paid once, in demo money]
 ```
+
+1. **When the agent proposes a purchase.** The mandate must be active, cover the store, and have enough left for the price. If not, you see why it was blocked and cannot approve it.
+2. **When you approve it.** ATLAS runs the checks again, because things can change in between: the mandate may have ended, other purchases may have used it up, or the price may be different.
 
 ## What it does
 
 | Approve a payment | Blocked by the rules |
 | --- | --- |
 | ![Confirming a payment](docs/images/approve.jpg) | ![A purchase over the limit is blocked](docs/images/blocked.jpg) |
-| **Your spending limit** | **Follow the order** |
+| **Your mandate (spending limit)** | **Follow the order** |
 | ![Spending limit page](docs/images/limit.jpg) | ![Simulated delivery](docs/images/track.jpg) |
 
-- **Spending limits (mandates).** Each limit has a total, a maximum for one payment, a list of stores and an end date. You can cancel it at any time.
-- **Rules checked twice.** Price, amount, stores, product type, budget and the account's last 30 days are checked when a purchase is proposed, and again when you approve it.
+- **Mandates you control.** Set, replace or cancel one at any time. Each bank account has one active mandate.
+- **A cap above the mandate.** A demo savings account can spend at most ₹10,000 in any 30 days and a current account ₹50,000, whatever mandates it had.
 - **Prices nobody can make up.** ATLAS pays only a price it read itself. A different price is refused.
 - **Fake shops are caught.** Look-alike sites such as `amaz0n-deals.in` are dropped, and unknown shops come with a warning.
 - **Search in plain words.** Type "black wireless mouse under ₹1,500", or browse 12 categories from Indian stores. You can also search with a photo.
-- **A record you can check.** Limits, blocks and payments go into a hash-chained log, so later edits can be detected.
+- **A record you can check.** Mandates, blocks and payments go into a hash-chained log, so later edits can be detected.
 - **Browser extension.** On supported stores, **Add to cart** can send the product to ATLAS instead.
 - **Telegram messages.** Login codes, bills and delivery updates arrive in your own chat.
 
@@ -96,7 +117,7 @@ cd backend
 .\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
-The 189 tests cover the payment rules, separate user accounts, look-alike shops and reading requests.
+The 189 tests cover the mandate and payment rules, separate user accounts, look-alike shops and reading requests.
 
 ## What is real and what is simulated
 
@@ -105,7 +126,7 @@ The 189 tests cover the payment rules, separate user accounts, look-alike shops 
 | Products, photos and stores | All money and bank accounts |
 | Prices, as ATLAS last saw them | Payments. ATLAS is not connected to UPI or any bank |
 | Web search and AI suggestions | Orders and delivery |
-| The rules that allow or block a purchase | |
+| The mandate rules that allow or block a purchase | The mandate itself is not registered with UPI or a bank |
 
 ATLAS is a prototype for one computer. Do not put it on a public server, and never type real bank details or a UPI PIN into it.
 
