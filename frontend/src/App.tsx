@@ -25,7 +25,7 @@ type Mandate = { mandate_id: string; bank_account_id: string | null; max_total_p
 type Result = { status: string; message: string; simulated_transaction_id?: string }
 type WalletAccount = { account_id: string; bank_account_id: string; owner_name: string; balance_paise: number; reserved_paise: number; available_paise: number; account_type: string; limit_left_paise: number; spent_30_days_paise: number }
 type LedgerEntry = { entry_id: string; reference_id: string; account_id: string; owner_name: string; entry_type: string; amount_paise: number; balance_delta_paise: number; reserved_delta_paise: number; created_at: string }
-export type SearchCandidate = { capture_source?: 'extension' | 'browse'; page_price_paise?: number | null; page_options?: string | null; candidate_id: string; title: string; url: string; rank_score: number; category_match: boolean; indicative_price_paise?: number | null; allowlisted_site: string; agent_reason?: string; seller_trust?: 'trusted' | 'unknown'; one_product?: boolean }
+export type SearchCandidate = { category?: string; capture_source?: 'extension' | 'browse'; page_price_paise?: number | null; page_options?: string | null; candidate_id: string; title: string; url: string; rank_score: number; category_match: boolean; indicative_price_paise?: number | null; allowlisted_site: string; agent_reason?: string; seller_trust?: 'trusted' | 'unknown'; one_product?: boolean }
 /** What the user asked for. The backend checks the chosen product against it. */
 export type Need = { request: string; category: string; features: string[]; budget_rupees: number }
 
@@ -163,7 +163,7 @@ export default function App({ account }: { account: Account }) {
         if (!capture || capture.candidate_id === handledCapture.current) return
         handledCapture.current = capture.candidate_id
         // Its product type comes from what the user last asked for; the checkout lets them correct it.
-        select(capture, { ...NO_NEED, request: capture.title.slice(0, 400), category: need.category })
+        select(capture, { ...NO_NEED, request: capture.title.slice(0, 400), category: capture.category ?? need.category })
       } catch { /* Backend may not be running yet. */ }
     }
     checkCapture()

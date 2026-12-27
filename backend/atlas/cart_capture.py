@@ -22,6 +22,7 @@ import os
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from .categories import infer_category
 from .database import append_audit_event, database
 from .india_price import extract_indicative_inr_paise
 from .ranking import rank_candidates
@@ -89,6 +90,8 @@ def latest_capture(category: str, user_id: str) -> dict | None:
                                "snippet": "", "score": None}], category, [])[0]
     return {
         **ranked,
+        # Only fills in the form. The user sees it and may change it, and the gate checks it like any other.
+        "category": infer_category(row["title"], row["snippet"]),
         "snippet": row["snippet"],
         "indicative_price_paise": None if row["page_price_origin"] == "user" else row["page_price_paise"],
         "allowlisted_site": TRUSTED_HOSTS.get(row["source_domain"]) or row["source_domain"],

@@ -61,6 +61,7 @@ class CartCaptureTests(unittest.TestCase):
         self.assertEqual(latest["page_price_paise"], 1_179_500)
         self.assertEqual(latest["page_options"], SHOE["selected_options"])
         self.assertTrue(latest["category_match"])
+        self.assertEqual(self.client.get("/api/cart/latest").json()["capture"]["category"], "shoes")
         self.assertEqual(self.client.post(f"/api/cart/captures/{latest['candidate_id']}/dismiss").status_code, 200)
         self.assertIsNone(self.client.get("/api/cart/latest").json()["capture"])
 

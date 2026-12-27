@@ -44,6 +44,7 @@ After updating the extension files, click **Reload** on `chrome://extensions`.
 
 - If no price can be read from the page, the item is added but ATLAS cannot pay for it.
 - A captured item belongs to the profile logged in to ATLAS in the same browser.
+- Some stores keep Add to cart grey until you choose a location or a size. Do that first; a grey button does nothing.
 - Store pages change. Button and option detection is heuristic; if a store's button isn't caught, use ATLAS search and the manual path. Captured details are always shown to you to correct.
 - The page price is what the page displayed, not a verified checkout price.
 - Built-in stores are listed in `manifest.json` → `content_scripts.matches`. Keep it in sync with `TRUSTED_SELLERS` in `backend/atlas/seller_trust.py`.

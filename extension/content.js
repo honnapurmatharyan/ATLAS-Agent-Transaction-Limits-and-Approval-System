@@ -11,6 +11,8 @@
   if (window.__atlasCaptureLoaded) return
   window.__atlasCaptureLoaded = true
   const ADD_TO_CART_TEXT = /\b(add to (cart|bag|basket)|add to my bag|buy now|buy it now)\b/i
+  // Some stores (Flipkart, Myntra) draw the button as a plain box. Only a box that says nothing else counts.
+  const ONLY_ADD_TO_CART = /^\W*(add to (cart|bag|basket)|add to my bag|buy now|buy it now|buy at (₹|rs\.?) ?[\d,.]+)\W*$/i
   const ADD_TO_CART_ATTR = /(add[-_ ]?to[-_ ]?(cart|bag|basket)|addtocart|addtobag|buy[-_ ]?now)/i
   let captureEnabled = true
   let overlayOpen = false
@@ -28,11 +30,19 @@
 
   function addToCartControl(target) {
     const el = target instanceof Element ? target.closest('button, a, input[type="submit"], input[type="button"], [role="button"]') : null
-    if (!el) return null
+    if (!el) return addToCartBox(target)
     if (ADD_TO_CART_TEXT.test(controlLabel(el))) return el
     const attrs = ['id', 'name', 'class', 'data-testid', 'data-test', 'data-qa', 'data-auto-id', 'data-action']
       .map(name => el.getAttribute(name) || '').join(' ')
-    return ADD_TO_CART_ATTR.test(attrs) ? el : null
+    return ADD_TO_CART_ATTR.test(attrs) ? el : addToCartBox(target)
+  }
+
+  function addToCartBox(target) {
+    let el = target instanceof Element ? target : null
+    for (let up = 0; el && el !== document.body && up < 5; up += 1, el = el.parentElement) {
+      if (ONLY_ADD_TO_CART.test(clean(el.innerText || el.textContent, 60))) return el
+    }
+    return null
   }
 
   // Price strings like "11,795.00" -> integer paise, without floating point.
@@ -81,7 +91,7 @@
   function priceTextNear() {
     const nodes = document.querySelectorAll('[itemprop="price"], [class*="price" i], [data-testid*="price" i], [id*="price" i]')
     for (const node of nodes) {
-      const text = clean(node.textContent, 120)
+      const text = clean(node.innerText || node.textContent, 120)
       if (/₹|\bRs\.?|\bINR\b/i.test(text) && node.getClientRects().length > 0) return text
     }
     return ''
@@ -101,7 +111,7 @@
     for (const select of root.querySelectorAll('select')) {
       const option = select.selectedOptions[0]
       const text = clean(option?.textContent, 40)
-      if (option && option.value && text && !/^(select|choose)/i.test(text)) parts.push(`${labelFor(select) || 'Option'}: ${text}`)
+      if (option && option.value && text && !/^(select|choose|sort|most |newest|highest|lowest)/i.test(text)) parts.push(`${labelFor(select) || 'Option'}: ${text}`)
     }
     for (const radio of root.querySelectorAll('input[type="radio"]:checked')) {
       const label = clean(radio.closest('label')?.textContent || labelFor(radio) || radio.value, 40)

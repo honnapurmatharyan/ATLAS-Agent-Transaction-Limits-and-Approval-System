@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ATLAS Cart Capture",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Turns Add to cart on trusted India stores, and on any other site you turn it on for, into an ATLAS fake-money simulation. Never places real orders.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0+hr309utJZNn5JBmDrkKzUQKQ8KOFPZhi31ILAWHuFibbW+eewpTwcYO2rJ+ABOgFcKH/Ji6s35hPtt/eC8axekfxZjxu6bnBaJyfhye5tx7YzLj3qxOge/cPK8qt4OsfTYqbWilJh0FZIQa94RKiNW62OwdMgRo41YRwljzFhNlEv6CN5ZIb/HVcxk3r4bwVvkx867KQvgJfVYXT8Pp7bK39SpfXN6dBLxxtC9c3tRGq11HHB7MDB+Z3wgSs4ih6C0AoBFnAHmKhD6B+Upw0Fp1otZ83b5ADGYSI5X25xgWYiQFSg/W/nmxiWHrae0JR+TEO+mBn1M6EEzaxEd7QIDAQAB",
   "permissions": [
